@@ -5,6 +5,7 @@ import {
   ClipboardList,
   FileText,
   FolderOpen,
+  FolderLock,
   LayoutDashboard,
   Mail,
   Receipt,
@@ -74,6 +75,7 @@ export const NAV: { section?: string; items: NavItem[] }[] = [
     section: "Workspace",
     items: [
       { label: "Documents", href: "/documents", icon: FolderOpen },
+      { label: "Office files", href: "/office-files", icon: FolderLock },
       { label: "Billing", href: "/billing", icon: Receipt },
       { label: "Messages", href: "/messages", icon: Mail, ...(process.env.NEXT_PUBLIC_BACKEND === "1" ? { badgeKey: "textsUnread" as const } : { badge: 3 }) },
     ],
