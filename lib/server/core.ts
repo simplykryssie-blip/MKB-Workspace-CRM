@@ -134,15 +134,14 @@ export function handle<P extends Record<string, string> = Record<string, never>>
 
 /** Simple fixed-window rate limit stored in D1. Returns false when the limit is exceeded. */
 export async function rateLimit(db: Db, key: string, max: number, windowMinutes: number) {
+  // One atomic statement: requests arriving at the same moment each get their own count, so a burst
+  // can't slip past the limit (reading the count first and writing it after let several through at once).
   const t = now();
-  const row = await one<{ count: number; window_start: string }>(db, "SELECT count, window_start FROM rate_limits WHERE key = ?", key);
-  if (!row || addMinutes(row.window_start, windowMinutes) < t) {
-    await run(db, "INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = 1, window_start = excluded.window_start", key, t);
-    return true;
-  }
-  if (row.count >= max) return false;
-  await run(db, "UPDATE rate_limits SET count = count + 1 WHERE key = ?", key);
-  return true;
+  const cutoff = new Date(Date.parse(t) - windowMinutes * 60_000).toISOString();
+  const row = await one<{ count: number }>(db,
+    "INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET count = CASE WHEN rate_limits.window_start < ? THEN 1 ELSE rate_limits.count + 1 END, window_start = CASE WHEN rate_limits.window_start < ? THEN excluded.window_start ELSE rate_limits.window_start END RETURNING count",
+    key, t, cutoff, cutoff);
+  return (row?.count ?? 1) <= max;
 }
 
 /** Which Stripe account to charge. Monarch only ever uses its own account — no key means no online payment, never a silent charge to MKB. */

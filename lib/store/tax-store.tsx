@@ -430,7 +430,8 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       const r = R(id);
       const c = C(r.clientId);
       const items = r.checklist.filter((i) => ["requested", "rejected"].includes(itemStatus(i, c)));
-      items.forEach((i) => i.docId && clients().remindDocument(r.clientId, i.docId));
+      // One email listing every outstanding document.
+      void clients().remindDocuments(r.clientId, [...new Set(items.map((i) => i.docId).filter((x): x is string => !!x))]);
       if (items.length) up(id, (x) => log(x, "message", `Reminder sent for ${items.length} outstanding document${items.length > 1 ? "s" : ""}`, "system"));
       return items.length;
     },
