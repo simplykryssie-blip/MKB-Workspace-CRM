@@ -195,8 +195,11 @@ export function OfficeFiles() {
 
       <FolderDialog open={dialog?.kind === "folder"} folder={dialog?.kind === "folder" ? dialog.folder : undefined} busy={busy} onClose={() => setDialog(null)}
         onSave={async (name, description, id) => {
-          const ok = await act(id ? call<Data>("PUT", `/api/office-files/folders/${id}`, { name, description }) : call<Data>("POST", "/api/office-files/folders", { name, description }), id ? "Folder saved" : `Folder "${name}" created — only you can see it`);
-          if (ok) { setDialog(null); if (!id) setSel(null); }
+          const before = new Set(data.folders.map((f) => f.id));
+          let created: string | undefined;
+          const req = id ? call<Data>("PUT", `/api/office-files/folders/${id}`, { name, description }) : call<Data>("POST", "/api/office-files/folders", { name, description }).then((d) => { created = d.folders.find((f) => !before.has(f.id))?.id; return d; });
+          const ok = await act(req, id ? "Folder saved" : `Folder "${name}" created — only you can see it`);
+          if (ok) { setDialog(null); if (created) { setSel(created); setQ(""); } }
         }} />
       {dialog?.kind === "share" && <ShareDialog folder={dialog.folder} team={data.team ?? []} busy={busy} onClose={() => setDialog(null)}
         onSave={async (shares) => { if (await act(call<Data>("PUT", `/api/office-files/folders/${dialog.folder.id}`, { shares }), shares.length ? "Sharing updated" : "Folder is private again — only you can see it")) setDialog(null); }} />}
