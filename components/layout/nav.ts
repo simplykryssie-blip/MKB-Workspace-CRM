@@ -52,6 +52,7 @@ export const NAV: { section?: string; items: NavItem[] }[] = [
       { label: "Forms", href: "/forms", icon: ClipboardList },
       { label: "Website", href: "/website", icon: Globe },
       { label: "Campaigns", href: "/campaigns", icon: Megaphone },
+      { label: "Shop", href: "/shop", icon: ShoppingBag },
       { label: "Calendar", href: "/calendar", icon: CalendarDays },
     ],
   },

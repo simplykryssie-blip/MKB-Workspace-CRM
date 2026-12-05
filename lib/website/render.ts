@@ -49,7 +49,7 @@ export function renderSectionsBody(x: { settings: SiteSettings; page: Pick<SiteP
         return `<section><iframe class="embed" title="${e(s.title || "Embedded content")}" style="height:${s.height ?? 900}px" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" srcdoc="${e(doc)}" loading="lazy"></iframe></section>`;
       }
       case "store":
-        return `<section class="sec ${tone}"><div class="wrap">${head(s)}${lead(s)}${(s.products ?? []).length ? `<div class="cards store cols-${s.columns ?? autoCols(s.products!.length)}">${s.products!.map((p) => `<a class="card prod" href="${e(L(`/store/${p.slug}`))}">${p.image ? `<img src="${e(p.image)}" alt="" loading="lazy">` : ""}<div class="lbl">${e(p.price)}</div><h3>${e(p.name)}</h3>${p.summary ? `<p>${e(p.summary)}</p>` : ""}<span class="more">View details &rarr;</span></a>`).join("")}</div>` : `<p class="note">New products are coming soon.</p>`}${buttons(s, s.tone === "dark")}</div></section>`;
+        return `<section class="sec ${tone}"><div class="wrap">${head(s)}${lead(s)}${(s.products ?? []).length ? `<div class="cards store cols-${s.columns ?? autoCols(s.products!.length)}">${s.products!.map((p) => `<a class="card prod" href="${e(L(p.href ?? `/store/${p.slug}`))}">${p.image ? `<img src="${e(p.image)}" alt="" loading="lazy">` : ""}<div class="lbl">${e(p.price)}</div><h3>${e(p.name)}</h3>${p.summary ? `<p>${e(p.summary)}</p>` : ""}<span class="more">View details &rarr;</span></a>`).join("")}</div>` : `<p class="note">New products are coming soon.</p>`}${buttons(s, s.tone === "dark")}</div></section>`;
       case "document":
         return "";
       default:

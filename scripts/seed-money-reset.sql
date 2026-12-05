@@ -1,0 +1,19 @@
+-- Money Reset products for the MKB Shop (run once per environment; safe to re-run).
+INSERT OR IGNORE INTO forms (id, name, slug, title, intro, status, fields, services, routing, thank_you, created_at, updated_at, published_at, layout)
+VALUES ('form_money_reset_free', 'Free Money Reset Calculator', 'free-money-reset-calculator', 'Get the free Money Reset Calculator', 'Tell us where to send it. Your private download link arrives by email in a minute.', 'published', '[{"id": "mr-first", "type": "text", "label": "First name", "required": true, "map": "firstName"}, {"id": "mr-last", "type": "text", "label": "Last name", "map": "lastName"}, {"id": "mr-email", "type": "email", "label": "Email (we send your download here)", "required": true, "map": "email"}, {"id": "mr-phone", "type": "phone", "label": "Mobile phone (optional)", "map": "phone"}, {"id": "mr-marketing", "type": "marketing", "label": "Yes — send me tips, deadline reminders and offers from MKB Financial Group by email and text. Message frequency varies; message and data rates may apply. Reply STOP to opt out of texts.", "map": "none"}]', '[]', '{"ownerId": "s-mk", "stageId": "st-new", "source": "Website", "sourceDetail": "Free Money Reset Calculator", "tags": ["Free Money Reset Calculator"], "followUpHours": 48}', 'Check your email! Your download link is on its way.', datetime('now'), datetime('now'), datetime('now'), 'single');
+
+INSERT OR IGNORE INTO shop_products (id, slug, name, summary, description, features, price_cents, form_id, lead_tag, after_purchase, active, position, created_at, updated_at)
+VALUES ('sp_money_reset_free', 'money-reset-calculator', 'Money Reset Calculator',
+ 'See where your money goes and plan your next paycheck before it''s spent. Free download for Google Sheets or Excel.',
+ 'Planning your money like you get paid once a month is the problem. The Money Reset Calculator plans your next paycheck on payday: it lists what to pay, in order, tells you what to set aside for big bills, and gives every leftover dollar a job.
+
+Fill in the gold boxes. The calculator does the math.',
+ '["Next Paycheck Plan: what to pay, in order, from this check", "Big bills split across two checks so no single check gets crushed", "Leftover rule: savings first, then every dollar gets a job", "Money Snapshot: income, spending and money left at a glance", "Your top 3 spending categories", "Works in Google Sheets and Excel"]', 0, 'form_money_reset_free', 'Free Money Reset Calculator', '', 0, 1, datetime('now'), datetime('now'));
+
+INSERT OR IGNORE INTO shop_products (id, slug, name, summary, description, features, price_cents, form_id, lead_tag, after_purchase, active, position, created_at, updated_at)
+VALUES ('sp_money_reset_planner', 'money-reset-planner', 'Money Reset Planner',
+ 'Plan every paycheck for the whole year, see your debt-free date, and build savings on purpose.',
+ 'The Money Reset Planner is the full system. Every paycheck for the year is planned for you in priority order, big bills are shared across two checks, and your leftover money flows into a debt payoff plan that shows the month you could be debt-free.
+
+Compare Snowball and Avalanche side by side, set savings goals with real dates, cut subscriptions you don''t use, and check in each month to see what''s improving.',
+ '["Every paycheck planned for the whole year, automatically", "Bills split across checks and paid in priority order", "Debt payoff plan with your debt-free date", "Snowball vs. Avalanche side by side, with interest saved", "Savings goals that tell you what to save each month", "Subscription check that feeds your budget", "Dashboard with planned vs. actual by category", "Monthly check-in to track progress all year"]', 2400, NULL, 'Money Reset Planner buyer', '', 0, 2, datetime('now'), datetime('now'));

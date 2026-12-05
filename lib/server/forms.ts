@@ -322,8 +322,18 @@ export async function publicSubmit(env: AppEnv, req: Request, slug: string, b: {
   // A repeat of a submission already received is answered without counting against the limit.
   if (clientKey && (await one(env.DB, "SELECT 1 FROM form_submissions WHERE form_id = ? AND client_key = ?", row.id, clientKey))) return { ok: true };
   if (!(await rateLimit(env.DB, `form-ip:${ip}`, 10, 10))) throw new HttpError(429, "Too many submissions. Please try again in a few minutes.", "rate_limited");
+  const form = toForm(row);
   try {
-    await process(env, toForm(row), b.data ?? {}, b.embed ? "Website embed" : "Direct link", str(b.honeypot, 200), ip, { clientKey, attribution: cleanAttribution(b.attribution) });
+    const r = await process(env, form, b.data ?? {}, b.embed ? "Website embed" : "Direct link", str(b.honeypot, 200), ip, { clientKey, attribution: cleanAttribution(b.attribution) });
+    // A free shop product signed up for through this form: email the download link.
+    if (r.outcome !== "spam" && !("duplicate" in r && r.duplicate)) {
+      const raw = (b.data ?? {}) as Record<string, unknown>;
+      const d: Record<string, string> = {};
+      for (const fld of form.fields) if (typeof raw[fld.id] === "string") d[fld.id] = (raw[fld.id] as string).slice(0, 2000);
+      const L = extractLead(form, d);
+      const contact = "leadId" in r && r.leadId ? { type: "lead" as const, id: r.leadId } : "clientId" in r && r.clientId ? { type: "client" as const, id: r.clientId } : undefined;
+      await import("./shop").then((m) => m.deliverFreeForForm(env, form.id, r.id, { name: L.name, email: L.email }, contact)).catch((e) => console.error("shop free delivery", e instanceof Error ? e.message : e));
+    }
   } catch (e) {
     // Two copies arriving at the same moment: the second hits the one-time key — it's the same submission.
     if (clientKey && e instanceof Error && /UNIQUE/i.test(e.message)) return { ok: true };

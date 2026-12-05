@@ -59,12 +59,22 @@ async function storePage(req: Request, parts: string[]): Promise<PublicSite | nu
   const chrome = await siteChrome(env, "monarch");
   return { settings: chrome.settings, page: { slug: parts.join("/"), title: st.title, description: st.description }, sections: st.sections, nav: chrome.nav, legal: chrome.legal };
 }
+/** MKB's shop pages (/shop, /shop/<product>, /shop/<product>/thanks), drawn with the website's header and footer. */
+async function shopPage(req: Request, parts: string[]): Promise<PublicSite | null> {
+  if (!BACKEND) return null;
+  const [{ getEnv }, { siteChrome }, { shopSections }] = await Promise.all([import("./core"), import("./website"), import("./shop")]);
+  const env = await getEnv();
+  const st = await shopSections(env, parts, new URL(req.url).searchParams);
+  if (!st) return null;
+  const chrome = await siteChrome(env, "mkb");
+  return { settings: chrome.settings, page: { slug: parts.join("/"), title: st.title, description: st.description }, sections: st.sections, nav: chrome.nav, legal: chrome.legal };
+}
 /** Fills "Store products" sections on any Monarch page with the current products. */
 async function fillStore(s: PublicSite) {
-  if (!BACKEND || !s.sections.some((x) => x.type === "store")) return s;
+  if (!BACKEND || !s.sections.some((x) => x.type === "store" && !x.products)) return s;
   const [{ getEnv }, { storeCards, storeProducts }] = await Promise.all([import("./core"), import("./monarch-store")]);
   const cards = storeCards(await storeProducts(await getEnv()));
-  return { ...s, sections: s.sections.map((x) => (x.type === "store" ? { ...x, products: cards } : x)) };
+  return { ...s, sections: s.sections.map((x) => (x.type === "store" && !x.products ? { ...x, products: cards } : x)) };
 }
 
 /** Business Solutions prices from the CRM catalog (one list for quotes and the website). */
@@ -83,7 +93,9 @@ async function withBizPrices(raw: string) {
 export async function serveSite(req: Request, site: SiteKey, slugParts?: string[]) {
   const slug = (slugParts ?? []).join("/").toLowerCase();
   const parts = slug.split("/");
-  const loaded = site === "monarch" && parts[0] === "store" ? await storePage(req, parts).catch((e) => { console.error("store page", e); return null; }) : await load(site, slug).catch(() => null);
+  const loaded = site === "monarch" && parts[0] === "store" ? await storePage(req, parts).catch((e) => { console.error("store page", e); return null; })
+    : site === "mkb" && parts[0] === "shop" && parts.length <= 3 ? await shopPage(req, parts).catch((e) => { console.error("shop page", e); return null; })
+    : await load(site, slug).catch(() => null);
   const s = loaded ? await fillStore(loaded).catch(() => loaded) : null;
   const own = await ownHost(req, site);
   const prefix = own ? "" : site === "monarch" ? "/msite" : "/site";

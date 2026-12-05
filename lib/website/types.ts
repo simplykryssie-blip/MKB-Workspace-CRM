@@ -48,7 +48,7 @@ export type Section = {
   /** "store" sections: filled in by the server when the page is shown (never saved). */
   products?: StoreCard[];
 };
-export type StoreCard = { slug: string; name: string; price: string; summary: string; image?: string };
+export type StoreCard = { slug: string; name: string; price: string; summary: string; image?: string; /** Where the card links (default /store/<slug>). */ href?: string };
 
 export type SiteSettings = {
   siteName: string;
