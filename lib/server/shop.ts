@@ -22,10 +22,10 @@ import type { CheckoutSession } from "./monarch-sales";
 
 export type ShopProduct = {
   id: string; slug: string; name: string; summary: string; description: string; features: string[];
-  priceCents: number; formId: string | null; leadTag: string; afterPurchase: string; active: boolean; position: number;
+  priceCents: number; formId: string | null; leadTag: string; afterPurchase: string; sheetsUrl: string; active: boolean; position: number;
   file: { name: string; size: number; type: string } | null; createdAt: string; updatedAt: string;
 };
-type Row = { id: string; slug: string; name: string; summary: string; description: string; features: string; price_cents: number; form_id: string | null; lead_tag: string; after_purchase: string; active: number; position: number; file_key: string | null; file_name: string | null; file_type: string | null; file_size: number | null; created_at: string; updated_at: string };
+type Row = { id: string; slug: string; name: string; summary: string; description: string; features: string; price_cents: number; form_id: string | null; lead_tag: string; after_purchase: string; sheets_url: string | null; active: number; position: number; file_key: string | null; file_name: string | null; file_type: string | null; file_size: number | null; created_at: string; updated_at: string };
 
 const DOWNLOAD_DAYS = 30;
 const MAX_FILE = 25 * 1024 * 1024;
@@ -40,7 +40,7 @@ export const priceText = (p: { priceCents: number }) => (p.priceCents ? usd(p.pr
 
 const toProduct = (r: Row): ShopProduct => ({
   id: r.id, slug: r.slug, name: r.name, summary: r.summary, description: r.description, features: json<string[]>(r.features, []),
-  priceCents: r.price_cents, formId: r.form_id, leadTag: r.lead_tag, afterPurchase: r.after_purchase, active: !!r.active, position: r.position,
+  priceCents: r.price_cents, formId: r.form_id, leadTag: r.lead_tag, afterPurchase: r.after_purchase, sheetsUrl: r.sheets_url ?? "", active: !!r.active, position: r.position,
   file: r.file_key ? { name: r.file_name ?? "file", size: r.file_size ?? 0, type: r.file_type ?? "" } : null, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
@@ -63,6 +63,13 @@ export async function listShop(env: AppEnv, a: Actor) {
   };
 }
 
+/** A Google Sheets link turned into its "Make a copy" form, so each person gets their own copy. "" when blank. */
+export function sheetsCopyUrl(raw: string) {
+  if (!raw) return "";
+  const m = raw.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/);
+  if (!m) throw badRequest("The Google Sheets link should start with https://docs.google.com/spreadsheets/d/…");
+  return `https://docs.google.com/spreadsheets/d/${m[1]}/copy`;
+}
 function readInput(b: Record<string, unknown>) {
   const name = clean(b.name, 120);
   if (!name) throw badRequest("Give the product a name.");
@@ -73,8 +80,9 @@ function readInput(b: Record<string, unknown>) {
   const priceCents = Math.round(dollars * 100);
   if (priceCents > 0 && priceCents < 50) throw badRequest("Stripe's smallest charge is $0.50. Use $0 for a free product.");
   const features = (Array.isArray(b.features) ? b.features : String(b.features ?? "").split("\n")).map((x) => clean(x, 200)).filter(Boolean).slice(0, 20);
+  const sheetsUrl = sheetsCopyUrl(clean(b.sheetsUrl, 500));
   return {
-    name, slug, priceCents, features,
+    name, slug, priceCents, features, sheetsUrl,
     summary: clean(b.summary, 300), description: clean(b.description, 4000),
     formId: clean(b.formId, 80) || null, leadTag: clean(b.leadTag, 60), afterPurchase: clean(b.afterPurchase, 600),
     active: !!b.active, position: Math.max(0, Math.min(999, Math.round(Number(b.position) || 0))),
@@ -99,8 +107,8 @@ export async function createProduct(env: AppEnv, a: Actor, b: Record<string, unk
   await checkReady(env, v, null);
   const id = randomId("sp");
   const t = now();
-  await run(env.DB, "INSERT INTO shop_products (id, slug, name, summary, description, features, price_cents, form_id, lead_tag, after_purchase, active, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-    id, v.slug, v.name, v.summary, v.description, JSON.stringify(v.features), v.priceCents, v.formId, v.leadTag, v.afterPurchase, v.position, t, t);
+  await run(env.DB, "INSERT INTO shop_products (id, slug, name, summary, description, features, price_cents, form_id, lead_tag, after_purchase, sheets_url, active, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+    id, v.slug, v.name, v.summary, v.description, JSON.stringify(v.features), v.priceCents, v.formId, v.leadTag, v.afterPurchase, v.sheetsUrl, v.position, t, t);
   await audit(env.DB, a, { action: "Record update", resource: `Shop product ${id}`, meta: `Created “${v.name}”` });
   return { id };
 }
@@ -110,8 +118,8 @@ export async function updateProduct(env: AppEnv, a: Actor, id: string, b: Record
   if (!(await one(env.DB, "SELECT 1 FROM shop_products WHERE id = ?", id))) throw notFound("Product not found.");
   const v = readInput(b);
   await checkReady(env, v, id);
-  await run(env.DB, "UPDATE shop_products SET slug = ?, name = ?, summary = ?, description = ?, features = ?, price_cents = ?, form_id = ?, lead_tag = ?, after_purchase = ?, active = ?, position = ?, updated_at = ? WHERE id = ?",
-    v.slug, v.name, v.summary, v.description, JSON.stringify(v.features), v.priceCents, v.formId, v.leadTag, v.afterPurchase, v.active ? 1 : 0, v.position, now(), id);
+  await run(env.DB, "UPDATE shop_products SET slug = ?, name = ?, summary = ?, description = ?, features = ?, price_cents = ?, form_id = ?, lead_tag = ?, after_purchase = ?, sheets_url = ?, active = ?, position = ?, updated_at = ? WHERE id = ?",
+    v.slug, v.name, v.summary, v.description, JSON.stringify(v.features), v.priceCents, v.formId, v.leadTag, v.afterPurchase, v.sheetsUrl, v.active ? 1 : 0, v.position, now(), id);
   await audit(env.DB, a, { action: "Record update", resource: `Shop product ${id}`, meta: `Saved “${v.name}”${v.active ? " (on)" : " (off)"}` });
   return { ok: true };
 }
@@ -198,7 +206,7 @@ export async function shopSections(env: AppEnv, parts: string[], query: URLSearc
     const paid = p.priceCents > 0;
     return {
       title: "Thank you", description: "",
-      sections: [{ id: "sh-t", type: "hero", eyebrow: paid ? "Payment received" : "It's on the way", title: paid ? "Thank you for your purchase!" : "Check your email", body: [paid ? `Your copy of ${p.name} is on its way to your inbox, with a private download link. Stripe is emailing your receipt separately.` : `We just emailed you a private link to download ${p.name}. If you don't see it in a few minutes, check your spam or promotions folder.`, p.afterPurchase].filter(Boolean).join("\n\n"), buttons: [{ label: "Back to the shop", href: "/shop", style: "gold" }] }],
+      sections: [{ id: "sh-t", type: "hero", eyebrow: paid ? "Payment received" : "It's on the way", title: paid ? "Thank you for your purchase!" : "Check your email", body: [paid ? `Your copy of ${p.name} is on its way to your inbox, with a private download link. Stripe is emailing your receipt separately.` : `We just emailed you a private link to download ${p.name}. If you don't see it in a few minutes, check your spam or promotions folder.`, p.afterPurchase].filter(Boolean).join("\n\n"), buttons: [...(!paid && p.sheetsUrl ? [{ label: "Open in Google Sheets", href: p.sheetsUrl, style: "gold" as const }] : []), { label: "Back to the shop", href: "/shop", style: (!paid && p.sheetsUrl ? "outline" : "gold") as "outline" | "gold" }] }],
     };
   }
   void query;
@@ -296,12 +304,15 @@ async function sendDownload(env: AppEnv, p: ShopProduct, orderId: string, to: st
       heading: why === "paid" ? `Thank you, ${first}!` : `Here's your ${p.name}, ${first}`,
       intro: why === "paid" ? `Your copy of ${p.name} is ready. Stripe is emailing your receipt separately.` : `Thanks for signing up. Your private download link for ${p.name} is below.`,
       docsNote: "",
-      steps: `Download the file with the button below. The link works for ${DOWNLOAD_DAYS} days.\nOpen it in Google Sheets (File → Import, or upload it to Google Drive and open it with Sheets) or in Excel.\nStart on the "Start Here" tab and fill in the gold boxes. Everything else does the math for you.${p.afterPurchase ? `\n${p.afterPurchase}` : ""}`,
-      button: "Download my file",
+      steps: `${p.sheetsUrl ? `No Excel? Tap "Open in Google Sheets" below to get your own copy in Google Sheets (free; sign in to Google first).\nHave Excel? Download the file with the button below. The link works for ${DOWNLOAD_DAYS} days.` : `Download the file with the button below. The link works for ${DOWNLOAD_DAYS} days.\nNo Excel? Upload the file to Google Drive and open it with Google Sheets (free), or open it at office.com.`}\nStart on the "Start Here" tab and fill in the gold boxes. Everything else does the math for you.${p.afterPurchase ? `\n${p.afterPurchase}` : ""}`,
+      button: p.sheetsUrl ? "Download the Excel file" : "Download my file",
       closing: "Questions? Just reply to this email. Follow Krystal Shanelle on Facebook for weekly money tips.",
     },
     docsTitle: "", vars: {}, buttonUrl: url, logoUrl: `${publicAssetOrigin(env)}/brand/mkb-seal-192.png`,
-    secondary: { lead: "Need your taxes done this year?", label: "Start your tax return", url: `${linkOrigin(env)}/f/start-tax-prep` },
+    secondary: [
+      ...(p.sheetsUrl ? [{ lead: "No Excel? Use Google Sheets instead.", label: "Open in Google Sheets", url: p.sheetsUrl }] : []),
+      { lead: "Need your taxes done this year?", label: "Start your tax return", url: `${linkOrigin(env)}/f/start-tax-prep` },
+    ],
   });
   await sendEmail(env, { to, template: "shop_download", subject: e.subject, text: e.text, html: e.html });
 }

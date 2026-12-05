@@ -13,7 +13,7 @@ import { fmtDate } from "@/lib/format";
 
 type Product = {
   id: string; slug: string; name: string; summary: string; description: string; features: string[]; priceCents: number;
-  formId: string | null; leadTag: string; afterPurchase: string; active: boolean; position: number;
+  formId: string | null; leadTag: string; afterPurchase: string; sheetsUrl: string; active: boolean; position: number;
   file: { name: string; size: number; type: string } | null; updatedAt: string;
 };
 type Order = { id: string; productId: string; kind: "paid" | "free"; email: string; name: string; amountCents: number; contactType: string | null; contactId: string | null; createdAt: string };
@@ -150,7 +150,7 @@ export function ShopPage() {
 function ProductDialog({ product: p, forms, busy, onClose, onSave, onDelete }: { product: Product | null; forms: Data["forms"]; busy: boolean; onClose: () => void; onSave: (v: Record<string, unknown>) => void; onDelete?: () => void }) {
   const [v, setV] = useState({
     name: p?.name ?? "", slug: p?.slug ?? "", price: p ? String(p.priceCents / 100) : "0", summary: p?.summary ?? "", description: p?.description ?? "",
-    features: (p?.features ?? []).join("\n"), formId: p?.formId ?? "", leadTag: p?.leadTag ?? "", afterPurchase: p?.afterPurchase ?? "", position: String(p?.position ?? 0),
+    features: (p?.features ?? []).join("\n"), formId: p?.formId ?? "", leadTag: p?.leadTag ?? "", afterPurchase: p?.afterPurchase ?? "", sheetsUrl: p?.sheetsUrl ?? "", position: String(p?.position ?? 0),
   });
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setV({ ...v, [k]: e.target.value });
   const free = Number(v.price) === 0;
@@ -166,6 +166,7 @@ function ProductDialog({ product: p, forms, busy, onClose, onSave, onDelete }: {
         <div className="sm:col-span-2"><TextArea label="About (a blank line starts a new paragraph)" rows={4} value={v.description} onChange={set("description")} /></div>
         <div className="sm:col-span-2"><TextArea label="What's inside (one per line)" rows={5} value={v.features} onChange={set("features")} /></div>
         {free && <div className="sm:col-span-2"><SelectField label="Sign-up form (free products)" value={v.formId} onChange={set("formId")} options={[["", "Choose a form…"], ...forms.map((f) => [f.id, `${f.name}${f.published ? "" : " (not published)"}`] as [string, string])]} /></div>}
+        <div className="sm:col-span-2"><TextField label="Google Sheets link (optional)" hint={free ? "For people without Excel. Shown in the email and on the thank-you page. Share the sheet as “Anyone with the link: Viewer”." : "For people without Excel. Shown in the delivery email only. Anyone with this link can copy the sheet, so it can be passed around."} placeholder="https://docs.google.com/spreadsheets/d/…" value={v.sheetsUrl} onChange={set("sheetsUrl")} /></div>
         <div className="sm:col-span-2"><TextArea label="Extra note in the delivery email (optional)" rows={2} value={v.afterPurchase} onChange={set("afterPurchase")} /></div>
         <TextField label="Order in the shop" type="number" min="0" value={v.position} onChange={set("position")} />
       </div>
