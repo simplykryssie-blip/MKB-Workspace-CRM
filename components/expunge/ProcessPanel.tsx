@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BookOpen, CheckCircle2, Circle, ClipboardCopy, Inbox, Mail, Route, Send, Truck } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -11,7 +11,7 @@ import { useToast } from "@/components/ui/Toast";
 import { FilePicker } from "@/components/biz/BizDialogs";
 import { matterCases, useExp } from "@/lib/store/exp-store";
 import { RECORD_METHODS, type ExpCase, type ExpMatter, type RecordItem } from "@/lib/expunge/config";
-import { DOC, hasRecord, neededRecords } from "@/lib/expunge/needed";
+import { DOC, hasRecord, neededRecords, notNeeded, officeFor } from "@/lib/expunge/needed";
 import { matterSteps, rightToReview, type Step } from "@/lib/expunge/process";
 import { fmtDate } from "@/lib/format";
 
@@ -81,37 +81,54 @@ function RtrModal({ m, step, onClose }: { m: ExpMatter; step: "ordered" | "recei
   );
 }
 
-type Row = { c: ExpCase; r: RecordItem };
+type Row = { c: ExpCase; r: RecordItem; office: string; officeId?: string };
+const shortNo = (c: ExpCase) => c.number.replace(/^.*-(C\d+x*)$/, "$1");
+const dockets = (c: ExpCase) => c.dockets.map((d) => d.docketNumber).filter(Boolean).join(", ");
 
-/** Every record not yet requested, across all the client's cases, grouped by the office that holds it. */
+/**
+ * Everything still to request for this client, as one short list per office. Offices are filled in automatically
+ * from the jurisdiction's custodians; items the court minutes cover (or the case doesn't need) are left off.
+ */
 function ByOfficeModal({ m, cases, prefile, onClose }: { m: ExpMatter; cases: ExpCase[]; prefile: boolean; onClose: () => void }) {
   const exp = useExp();
   const toast = useToast();
   const jur = (id: string) => exp.jurisdictions.find((j) => j.id === id);
-  // Needed items not on a checklist yet (DA certification only once filing is next).
-  const missing = cases.map((c) => ({ c, items: neededRecords(c, jur(c.jurisdictionId)).filter((n) => !hasRecord(c, n.docType) && !n.optional && (prefile || !isDa(n.docType))) })).filter((x) => x.items.length);
-  const rows: Row[] = cases.flatMap((c) => c.records.filter((r) => r.status === "not_requested" && r.kind !== "criminal_history" && (prefile || !isDa(r.docType))).map((r) => ({ c, r })));
-  const groups = [...rows.reduce((g, x) => g.set(x.r.custodianName || "", [...(g.get(x.r.custodianName || "") ?? []), x]), new Map<string, Row[]>())].sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1) || a[0].localeCompare(b[0]));
-  const held = prefile ? [] : cases.flatMap((c) => c.records.filter((r) => r.status === "not_requested" && isDa(r.docType)).map((r) => c.number));
-  const [open, setOpen] = useState<string | null>(groups.find((g) => g[0])?.[0] ?? null);
+  const keep = (docType: string) => prefile || !isDa(docType);
+  // Anything the cases need that isn't on a checklist yet is added straight away — nothing to decide.
+  const [added, setAdded] = useState(0);
+  useEffect(() => {
+    if (!exp.can.edit) return;
+    let n = 0;
+    for (const c of cases) {
+      const items = neededRecords(c, jur(c.jurisdictionId)).filter((x) => !hasRecord(c, x.docType) && !x.optional && keep(x.docType));
+      if (items.length) { exp.addRecords(c.id, items.map((x) => ({ docType: x.docType, custodianId: x.custodian?.id, custodianName: x.custodian?.name }))); n += items.length; }
+    }
+    setAdded(n);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const skip = new Set(cases.flatMap((c) => notNeeded(c, neededRecords(c, jur(c.jurisdictionId))).map((r) => r.id)));
+  const open = cases.flatMap((c) => c.records.filter((r) => r.status === "not_requested" && r.kind !== "criminal_history" && keep(r.docType)).map((r) => ({ c, r })));
+  const rows: Row[] = open.filter((x) => !skip.has(x.r.id)).map(({ c, r }) => { const o = r.custodianName ? { id: r.custodianId, name: r.custodianName } : officeFor(c, jur(c.jurisdictionId), r.docType); return { c, r, office: o?.name ?? "", officeId: o?.id }; });
+  const skipped = open.filter((x) => skip.has(x.r.id));
+  const groups = [...rows.reduce((g, x) => g.set(x.office, [...(g.get(x.office) ?? []), x]), new Map<string, Row[]>())].sort((a, b) => (a[0] ? 0 : 1) - (b[0] ? 0 : 1) || a[0].localeCompare(b[0]));
+  const held = prefile ? [] : cases.filter((c) => c.records.some((r) => r.status === "not_requested" && isDa(r.docType))).map(shortNo);
   return (
-    <Modal open onClose={onClose} size="lg" title="Request records by office" description="One request per office covers every case for this client. Copy the request letter, send it, then mark it requested — one follow-up goes on the calendar." footer={<Button onClick={onClose}>Done</Button>}>
-      <div className="space-y-4">
-        {missing.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning-soft/50 p-3 text-[13px] text-warning-ink">
-            <span className="flex-1">{missing.reduce((n, x) => n + x.items.length, 0)} needed record(s) aren&rsquo;t on the case checklists yet ({missing.map((x) => x.c.number).join(", ")}).</span>
-            <Button size="sm" variant="primary" onClick={() => { missing.forEach((x) => exp.addRecords(x.c.id, x.items.map((n) => ({ docType: n.docType, custodianId: n.custodian?.id, custodianName: n.custodian?.name, optional: n.optional })))); toast("Added to the checklists"); }}>Add them</Button>
+    <Modal open onClose={onClose} size="lg" title={groups.length ? `${groups.length} request${groups.length > 1 ? "s" : ""} to send` : "Nothing left to request"} description="One request per office covers all of this client's cases. For each office: copy the letter, send it, then click Mark requested." footer={<Button onClick={onClose}>Done</Button>}>
+      <div className="space-y-3">
+        {added > 0 && <p className="text-[12.5px] text-muted">Added {added} record{added > 1 ? "s" : ""} the cases need to their checklists.</p>}
+        {groups.map(([office, list], i) => <OfficeGroup key={office || "none"} n={i + 1} m={m} office={office} rows={list} />)}
+        {skipped.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-surface-2 px-4 py-3 text-[12.5px] text-muted">
+            <span className="flex-1">{skipped.length} checklist item{skipped.length > 1 ? "s" : ""} left off: the court minutes cover {skipped.length > 1 ? "them" : "it"} (final disposition, judgment, sentence), or the case doesn&rsquo;t need {skipped.length > 1 ? "them" : "it"}.</span>
+            {exp.can.edit && <Button size="sm" variant="ghost" onClick={() => { skipped.forEach((x) => exp.removeRecord(x.c.id, x.r.id)); toast("Removed from the checklists"); }}>Remove them</Button>}
           </div>
         )}
-        {groups.length === 0 && !missing.length && <p className="rounded-xl border border-line p-6 text-center text-[13.5px] text-muted">Nothing left to request.</p>}
-        {groups.map(([office, list]) => <OfficeGroup key={office || "none"} m={m} office={office} rows={list} open={open === office} toggle={() => setOpen(open === office ? null : office)} />)}
-        {held.length > 0 && <p className="text-[12.5px] text-muted">The DA certification ({held.join(", ")}) isn&rsquo;t listed: it&rsquo;s requested just before filing (step 7).</p>}
+        {held.length > 0 && <p className="text-[12.5px] text-muted">The DA certification ({held.join(", ")}) is requested later, just before filing.</p>}
       </div>
     </Modal>
   );
 }
 
-function OfficeGroup({ m, office, rows, open, toggle }: { m: ExpMatter; office: string; rows: Row[]; open: boolean; toggle: () => void }) {
+function OfficeGroup({ n, m, office, rows }: { n: number; m: ExpMatter; office: string; rows: Row[] }) {
   const exp = useExp();
   const toast = useToast();
   const [pick, setPick] = useState<Set<string>>(new Set(rows.map((x) => x.r.id)));
@@ -119,47 +136,51 @@ function OfficeGroup({ m, office, rows, open, toggle }: { m: ExpMatter; office: 
   const [date, setDate] = useState(today());
   const [fee, setFee] = useState("");
   const chosen = rows.filter((x) => pick.has(x.r.id));
+  const byType = [...chosen.reduce((g, x) => g.set(x.r.docType, [...(g.get(x.r.docType) ?? []), x.c]), new Map<string, ExpCase[]>())];
+  const custodians = [...new Map(rows.flatMap((x) => exp.jurisdictions.find((j) => j.id === x.c.jurisdictionId)?.custodians ?? []).map((cu) => [cu.id, cu])).values()];
   const name = [m.intake.first, m.intake.middle, m.intake.last].filter(Boolean).join(" ");
   const letter = () => [
-    `Records request — ${office || "[office]"}`,
+    `Records request — ${office}`,
     "",
     `Requested for: ${name}${m.intake.aliases.length ? ` (also known as ${m.intake.aliases.join(", ")})` : ""}`,
     "Date of birth: [add]",
     "",
     "Please provide certified copies of the following:",
-    ...chosen.map((x) => {
-      const dk = x.c.dockets.map((d) => d.docketNumber).filter(Boolean);
-      return `• ${x.r.docType} — ${dk.length ? `docket ${dk.join(", ")}` : "docket not known"}${x.c.arrestDate ? `, arrest ${fmtDate(`${x.c.arrestDate}T12:00`)}` : ""}${x.c.arrestNumber ? `, arrest no. ${x.c.arrestNumber}` : ""}${x.c.arrestingAgency ? ` (${x.c.arrestingAgency})` : ""}`;
-    }),
+    ...chosen.map((x) => `• ${x.r.docType} — ${dockets(x.c) ? `docket ${dockets(x.c)}` : "docket not known"}${x.c.arrestDate ? `, arrest ${fmtDate(`${x.c.arrestDate}T12:00`)}` : ""}${x.c.arrestNumber ? `, arrest no. ${x.c.arrestNumber}` : ""}${x.c.arrestingAgency ? ` (${x.c.arrestingAgency})` : ""}`),
     "",
     "Requested by MKB Financial Group on behalf of the client (authorization attached).",
   ].join("\n");
   return (
     <div className="rounded-xl border border-line">
-      <button type="button" onClick={toggle} className="flex w-full items-center gap-3 px-4 py-3 text-left" aria-expanded={open}>
-        <span className="flex-1 text-[14px] font-semibold text-ink">{office || "Office not set"}</span>
-        <Badge tone={office ? "info" : "warning"}>{rows.length} record{rows.length > 1 ? "s" : ""}</Badge>
-      </button>
-      {open && (
-        <div className="space-y-3 border-t border-line px-4 py-3">
-          {!office && <p className="text-[12.5px] text-warning-ink">Set the office on these records (click the record on its case&rsquo;s Records tab) so they group with the right request.</p>}
-          <div className="space-y-1.5">{rows.map((x) => <Checkbox key={x.r.id} label={`${x.r.docType} — ${x.c.number}`} hint={x.c.dockets.map((d) => d.docketNumber).filter(Boolean).join(", ") || undefined} checked={pick.has(x.r.id)} onChange={(e) => { const n = new Set(pick); if (e.target.checked) n.add(x.r.id); else n.delete(x.r.id); setPick(n); }} />)}</div>
-          {office && (
-            <>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <SelectField id={`bo-m-${office}`} label="Method" value={method} onChange={(e) => setMethod(e.target.value as typeof method)} options={RECORD_METHODS.map((x) => [x, x])} />
-                <TextField id={`bo-d-${office}`} label="Requested on" type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
-                <TextField id={`bo-f-${office}`} label="Fee paid (total)" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d.]/g, ""))} />
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" icon={ClipboardCopy} disabled={!chosen.length} onClick={async () => { try { await navigator.clipboard.writeText(letter()); toast("Request letter copied"); } catch { toast("Couldn't copy — select the text and copy it"); } }}>Copy request letter</Button>
-                <Button size="sm" variant="primary" disabled={!chosen.length || !date} onClick={() => { const custodianId = chosen.find((x) => x.r.custodianId)?.r.custodianId; exp.requestRecords(chosen.map((x) => ({ caseId: x.c.id, recId: x.r.id })), { custodianId, custodianName: office, method, fee: fee ? Number(fee) : undefined, requestedAt: date }); toast(`${chosen.length} record${chosen.length > 1 ? "s" : ""} marked requested from ${office}`); }}>Mark {chosen.length} requested</Button>
-              </div>
-              <details className="text-[12.5px] text-muted"><summary className="cursor-pointer">Preview the letter</summary><pre className="mt-2 whitespace-pre-wrap rounded-lg bg-surface-2 p-3 font-sans text-[12.5px] text-ink-2">{letter()}</pre></details>
-            </>
-          )}
-        </div>
-      )}
+      <div className="flex items-center gap-3 border-b border-line px-4 py-3">
+        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-ink">{n}</span>
+        <span className="flex-1 text-[14.5px] font-semibold text-ink">{office || "Which office has these?"}</span>
+      </div>
+      <div className="space-y-3 px-4 py-3">
+        <ul className="space-y-1 text-[13.5px] text-ink-2">
+          {byType.map(([doc, cs]) => <li key={doc}><span className="font-medium text-ink">{doc}</span> <span className="text-muted">— {cs.map((c) => `${shortNo(c)}${dockets(c) ? ` (${dockets(c)})` : ""}`).join(", ")}</span></li>)}
+        </ul>
+        {!office ? (
+          <SelectField id={`bo-office-${n}`} label="Pick the office, and these join its request" value="" onChange={(e) => { const cu = custodians.find((x) => x.id === e.target.value); if (!cu) return; rows.forEach((x) => exp.setRecordCustodian(x.c.id, x.r.id, { custodianId: cu.id, custodianName: cu.name })); toast(`Set to ${cu.name}`); }} options={[["", "Choose…"], ...custodians.map((cu) => [cu.id, cu.name] as [string, string])]} />
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <SelectField id={`bo-m-${n}`} label="Sent by" value={method} onChange={(e) => setMethod(e.target.value as typeof method)} options={RECORD_METHODS.map((x) => [x, x])} />
+              <TextField id={`bo-d-${n}`} label="Sent on" type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
+              <TextField id={`bo-f-${n}`} label="Fee paid (optional)" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d.]/g, ""))} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" icon={ClipboardCopy} disabled={!chosen.length} onClick={async () => { try { await navigator.clipboard.writeText(letter()); toast("Request letter copied"); } catch { toast("Couldn't copy — open Preview the letter and copy it"); } }}>Copy request letter</Button>
+              <Button size="sm" variant="primary" disabled={!chosen.length || !date} onClick={() => { exp.requestRecords(chosen.map((x) => ({ caseId: x.c.id, recId: x.r.id })), { custodianId: chosen.find((x) => x.officeId)?.officeId, custodianName: office, method, fee: fee ? Number(fee) : undefined, requestedAt: date }); toast(`Marked requested from ${office}`); }}>Mark requested</Button>
+            </div>
+            <details className="text-[12.5px] text-muted">
+              <summary className="cursor-pointer">Preview the letter · change what&rsquo;s included</summary>
+              <pre className="mt-2 whitespace-pre-wrap rounded-lg bg-surface-2 p-3 font-sans text-[12.5px] text-ink-2">{letter()}</pre>
+              <div className="mt-2 space-y-1.5">{rows.map((x) => <Checkbox key={x.r.id} label={`${x.r.docType} — ${shortNo(x.c)}`} hint={dockets(x.c) || undefined} checked={pick.has(x.r.id)} onChange={(e) => { const s2 = new Set(pick); if (e.target.checked) s2.add(x.r.id); else s2.delete(x.r.id); setPick(s2); }} />)}</div>
+            </details>
+          </>
+        )}
+      </div>
     </div>
   );
 }

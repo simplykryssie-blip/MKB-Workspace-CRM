@@ -27,14 +27,34 @@ const isHold = (ch: Charge) => /\b(detainer|hold)\b/i.test(ch.description);
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 const norm = (s: string) => s.trim().toLowerCase();
 
-export function neededRecords(c: ExpCase, j?: Jurisdiction): Needed[] {
+/** The offices that usually hold each kind of record for this case (from the jurisdiction's custodians). */
+function offices(c: ExpCase, j?: Jurisdiction) {
   const cus = (j?.custodians ?? []).filter((x) => !x.locality || norm(x.locality) === norm(c.locality));
   const pick = (x?: Custodian) => (x ? { id: x.id, name: x.name } : undefined);
-  const state = pick(cus.find((x) => x.type === "State repository"));
-  const clerk = pick(cus.find((x) => x.type === "Clerk of court"));
-  const agency = c.arrestingAgency.trim() ? pick(cus.find((x) => x.type === "Law enforcement" && norm(x.name).includes(norm(c.arrestingAgency)))) : undefined;
-  const pnp = pick(cus.find((x) => /probation|parole/i.test(x.name)));
-  const da = pick(cus.find((x) => /district attorney/i.test(x.name)));
+  const ag = norm(c.arrestingAgency).replace(/\b(records|department|dept\.?)\b/g, "").replace(/\bpd\b/, "police").trim();
+  return {
+    state: pick(cus.find((x) => x.type === "State repository")),
+    clerk: pick(cus.find((x) => x.type === "Clerk of court")),
+    agency: ag ? pick(cus.find((x) => x.type === "Law enforcement" && (norm(x.name).includes(norm(c.arrestingAgency)) || norm(x.name).includes(ag)))) : undefined,
+    pnp: pick(cus.find((x) => /probation|parole/i.test(x.name))),
+    da: pick(cus.find((x) => /district attorney/i.test(x.name))),
+  };
+}
+
+/** Who usually holds a record of this type for this case (for records entered without an office). */
+export function officeFor(c: ExpCase, j: Jurisdiction | undefined, docType: string) {
+  const o = offices(c, j);
+  const d = docType.toLowerCase();
+  if (/district attorney/.test(d)) return o.da;
+  if (/criminal history|right to review/.test(d)) return o.state;
+  if (/probation|parole/.test(d)) return o.pnp ?? o.clerk;
+  if (/arrest/.test(d)) return o.agency;
+  if (/minutes|disposition|judgment|sentence|dismissal|acquittal|refusal|no-process|set-aside|diversion/.test(d)) return o.clerk;
+  return undefined;
+}
+
+export function neededRecords(c: ExpCase, j?: Jurisdiction): Needed[] {
+  const { state, clerk, agency, pnp, da } = offices(c, j);
 
   // Every charge, labelled "Charge 2" (or "Docket 9468-13, charge 2" when there's more than one docket).
   const charges = c.dockets.flatMap((d, di) => d.charges.map((ch, ci) => ({ ch, label: c.dockets.length > 1 ? `docket ${d.docketNumber || di + 1}, charge ${ci + 1}` : `charge ${ci + 1}` })));

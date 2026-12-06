@@ -4,7 +4,7 @@
  * plain-language update staff can send the client. Facts only: it never decides eligibility.
  */
 import type { ExpCase, ExpMatter, Jurisdiction, RecordItem } from "./config";
-import { DOC, hasRecord, neededRecords } from "./needed";
+import { DOC, hasRecord, neededRecords, notNeeded, officeFor } from "./needed";
 import { historyAge } from "./la-eligibility";
 
 export type StepState = "done" | "current" | "todo";
@@ -86,17 +86,20 @@ export function matterSteps(m: ExpMatter, all: ExpCase[], jur: (id: string) => J
   if (!cases.length) left.enter.push("Add one case per arrest from the report");
 
   // 4. Requests
-  let missingItems = 0, unrequested = 0;
+  const offices = new Set<string>();
   for (const c of cases.filter((x) => !closed(x))) {
-    const need = neededRecords(c, jur(c.jurisdictionId)).filter((n) => !n.optional && !isDa(n));
-    missingItems += need.filter((n) => !hasRecord(c, n.docType)).length;
-    unrequested += c.records.filter((r) => r.required && OPEN(r) && !isDa(r) && r.kind !== "criminal_history").length;
+    const j = jur(c.jurisdictionId);
+    const need = neededRecords(c, j);
+    need.filter((n) => !n.optional && !isDa(n) && !hasRecord(c, n.docType)).forEach((n) => offices.add(n.custodian?.name ?? ""));
+    const skip = new Set(notNeeded(c, need).map((r) => r.id));
+    for (const r of c.records.filter((r) => r.required && OPEN(r) && !isDa(r) && r.kind !== "criminal_history" && !skip.has(r.id))) offices.add(r.custodianName || officeFor(c, j, r.docType)?.name || "");
   }
   const unattached = rtr.received ? cases.filter((c) => !closed(c) && c.records.some((r) => r.kind === "criminal_history" && (r.status === "not_requested" || r.status === "requested"))).map((c) => c.number) : [];
   if (unattached.length) left.request.push(`Attach the Right to Review to ${unattached.join(", ")} (it's already on file)`);
-  if (missingItems) left.request.push(`${missingItems} needed record${missingItems > 1 ? "s" : ""} not on the checklists yet`);
-  if (unrequested) left.request.push(`${unrequested} record${unrequested > 1 ? "s" : ""} not requested yet — use Request by office`);
-
+  if (offices.size) {
+    const named = [...offices].filter(Boolean);
+    left.request.push(`${offices.size} request${offices.size > 1 ? "s" : ""} to send${named.length ? `: ${named.join(" · ")}` : ""}${offices.has("") ? `${named.length ? " · " : ": "}one office to pick` : ""} — click Request by office`);
+  }
   // 5. Records in, cases updated
   const waiting = cases.flatMap((c) => c.records.filter((r) => r.required && !isDa(r) && r.kind !== "criminal_history" && r.status === "requested")).length;
   const toVerify = cases.flatMap((c) => c.records.filter((r) => r.required && !isDa(r) && (r.status === "received" || r.status === "incomplete"))).length;
