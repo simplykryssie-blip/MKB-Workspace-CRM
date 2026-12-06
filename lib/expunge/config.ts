@@ -286,6 +286,8 @@ export type ExpCase = {
   dockets: Docket[];
   supervision?: string;
   sentenceCompleted: Tri;
+  /** When the whole sentence (including probation / parole) was completed — starts conviction waiting periods. */
+  completedOn?: string;
   obligations: "paid" | "outstanding" | "none" | "unknown";
   resolution?: string;
   notes?: string;

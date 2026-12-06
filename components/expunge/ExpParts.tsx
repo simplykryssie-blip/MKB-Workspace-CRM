@@ -136,7 +136,7 @@ export function TriField({ id, label, value, onChange }: { id: string; label: st
 
 export type CaseDraft = NewCaseInput;
 export const blankCase = (jurisdictionId = "J-LA", state = "LA"): CaseDraft => ({ jurisdictionId, state, remedyId: state === "LA" ? "LA-exp" : undefined, locality: "", arrestingAgency: "", dockets: [{ id: uid("dk"), court: "", docketNumber: "", charges: [{ id: uid("ch"), description: "", disposition: "Unknown" }] }], sentenceCompleted: "unknown", obligations: "unknown" });
-export const draftFrom = (c: ExpCase): CaseDraft => ({ jurisdictionId: c.jurisdictionId, state: c.state, remedyId: c.remedyId, localityId: c.localityId, locality: c.locality, arrestingAgency: c.arrestingAgency, arrestDate: c.arrestDate, arrestNumber: c.arrestNumber, arrestingJurisdiction: c.arrestingJurisdiction, dockets: structuredClone(c.dockets), supervision: c.supervision, sentenceCompleted: c.sentenceCompleted, obligations: c.obligations, resolution: c.resolution, notes: c.notes });
+export const draftFrom = (c: ExpCase): CaseDraft => ({ jurisdictionId: c.jurisdictionId, state: c.state, remedyId: c.remedyId, localityId: c.localityId, locality: c.locality, arrestingAgency: c.arrestingAgency, arrestDate: c.arrestDate, arrestNumber: c.arrestNumber, arrestingJurisdiction: c.arrestingJurisdiction, dockets: structuredClone(c.dockets), supervision: c.supervision, sentenceCompleted: c.sentenceCompleted, completedOn: c.completedOn, obligations: c.obligations, resolution: c.resolution, notes: c.notes });
 export const caseErrors = (v: CaseDraft, client: boolean) =>
   [
     !v.jurisdictionId && "Choose a state",
@@ -236,9 +236,10 @@ export function CaseEditor({ v, setV, client = false }: { v: CaseDraft; setV: (v
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <TextField id={`${pre}-sup`} label="Probation or parole" value={v.supervision ?? ""} onChange={(e) => setV({ ...v, supervision: e.target.value || undefined })} placeholder="e.g. completed in 2019" />
-        <TriField id={`${pre}-done`} label="Sentence completed?" value={v.sentenceCompleted ?? "unknown"} onChange={(x) => setV({ ...v, sentenceCompleted: x })} />
+        <TriField id={`${pre}-done`} label="Sentence completed?" value={v.sentenceCompleted ?? "unknown"} onChange={(x) => setV({ ...v, sentenceCompleted: x, completedOn: x === "yes" ? v.completedOn : undefined })} />
         <SelectField id={`${pre}-fines`} label="Fines, restitution or court costs" value={v.obligations ?? "unknown"} onChange={(e) => setV({ ...v, obligations: e.target.value as CaseDraft["obligations"] })} options={[["unknown", "Not sure"], ["paid", "Paid in full"], ["outstanding", "Still owe some"], ["none", "None were owed"]]} />
       </div>
+      {!client && v.sentenceCompleted === "yes" && <div className="grid gap-4 sm:grid-cols-3"><TextField id={`${pre}-doneon`} label="Completed on" type="date" max={new Date().toISOString().slice(0, 10)} value={v.completedOn ?? ""} onChange={(e) => setV({ ...v, completedOn: e.target.value || undefined })} hint="Sentence and probation / parole all finished — starts the waiting period" /></div>}
       <TextField id={`${pre}-res`} label="How was the case resolved? (dismissed, acquitted, diverted, set aside, other)" value={v.resolution ?? ""} onChange={(e) => setV({ ...v, resolution: e.target.value || undefined })} />
       <TextArea id={`${pre}-notes`} label="Additional notes" value={v.notes ?? ""} onChange={(e) => setV({ ...v, notes: e.target.value || undefined })} />
       {j && !j.lastVerifiedAt && !client && <p className="rounded-xl bg-warning-soft px-3 py-2 text-[12.5px] text-warning-ink">{j.stateName} rules haven&rsquo;t been verified by an administrator yet. Its checklist and classifications are configuration only; nothing is applied from another state.</p>}

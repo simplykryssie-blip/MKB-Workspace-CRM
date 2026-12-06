@@ -19,6 +19,7 @@ import { useClients } from "@/lib/store/clients-store";
 import { useExp } from "@/lib/store/exp-store";
 import { CASE_FLOW, CASE_STATUSES, PREP_META, RECORD_METHODS, RECORD_META, SCREENING_OUTCOMES, chargeCount, verifiedLabel, type CaseStatus, type ExpCase, type ExpMatter, type Jurisdiction, type ScreeningOutcome } from "@/lib/expunge/config";
 import { COVERED_BY_MINUTES, hasRecord, neededRecords, notNeeded } from "@/lib/expunge/needed";
+import { historyAge, laSuggestions } from "@/lib/expunge/la-eligibility";
 import { approvalBlockers, casePhase, nextAction } from "@/lib/expunge/derive";
 import { fmtDate, fmtDateTime, relTime, usd } from "@/lib/format";
 import { CaseEditor, Masked, NotLegalAdvice, OutcomeBadge, OwnerBadge, PhaseBadge, Restricted, RoleSwitcher, StatusBadge, TriField, caseErrors, draftFrom, matterHref, useHashTab, type CaseDraft } from "./ExpParts";
@@ -258,13 +259,15 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   const needed = neededRecords(c, j);
   const missingNeeded = needed.filter((n) => !hasRecord(c, n.docType));
   const noOffice = needed.filter((n) => n.custodian && c.records.some((r) => r.docType.trim().toLowerCase() === n.docType.trim().toLowerCase() && !r.custodianName));
-  const toFill = (xs: typeof needed) => xs.map((n) => ({ docType: n.docType, custodianId: n.custodian?.id, custodianName: n.custodian?.name }));
+  const toFill = (xs: typeof needed) => xs.map((n) => ({ docType: n.docType, custodianId: n.custodian?.id, custodianName: n.custodian?.name, optional: n.optional }));
+  const age = historyAge(c);
   const extra = notNeeded(c, needed);
   return (
     <div className="space-y-5">
       {!c.draft && (needed.length > 0) && (
         <Card>
           <CardHeader icon={ListChecks} title="What this case needs" subtitle="Worked out from the charges, dispositions and probation on this case. Update the case details and this list updates too." action={exp.can.edit && (missingNeeded.length > 0 || noOffice.length > 0) && <Button size="sm" variant="primary" icon={Plus} onClick={() => { exp.fillCustodians(c.id, toFill(noOffice)); exp.addRecords(c.id, toFill(missingNeeded)); toast(missingNeeded.length ? `Added ${missingNeeded.length} to the checklist${noOffice.length ? " and filled in the offices" : ""}` : "Filled in the offices"); }}>{missingNeeded.length ? `Add ${missingNeeded.length === 1 ? "it" : `all ${missingNeeded.length}`} to checklist` : "Fill in the offices"}</Button>} />
+          {c.state === "LA" && age != null && age > 60 && <div className="flex items-start gap-2 border-t border-line bg-warning-soft/50 px-5 py-2.5 text-[12.5px] text-warning-ink sm:px-6"><AlertTriangle size={15} className="mt-0.5 shrink-0" />The criminal history report on file was received {age} days ago. Louisiana filings need a Right to Review from within 30–60 days of filing (depending on the parish), so order a fresh one from LSP BCII before filing.</div>}
           <ul className="divide-y divide-line border-t border-line">
             {needed.map((n) => {
               const have = hasRecord(c, n.docType);
@@ -272,10 +275,10 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
                 <li key={n.docType} className="flex items-start gap-3 px-5 py-3 sm:px-6">
                   {have ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-label="On the checklist" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-label="Not on the checklist yet" />}
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13.5px] font-medium text-ink">{n.docType}</div>
+                    <div className="text-[13.5px] font-medium text-ink">{n.docType}{n.optional && <span className="font-normal text-muted"> · optional</span>}</div>
                     <div className="text-[12.5px] text-muted">{n.reason}{n.custodian ? <> Request from <span className="text-ink-2">{n.custodian.name}</span>.</> : ""}</div>
                   </div>
-                  {!have && exp.can.edit && <Button size="sm" onClick={() => { exp.addRecord(c.id, n.docType, true, n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : undefined); toast("Added to the checklist"); }}>Add</Button>}
+                  {!have && exp.can.edit && <Button size="sm" onClick={() => { exp.addRecord(c.id, n.docType, !n.optional, n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : undefined); toast("Added to the checklist"); }}>Add</Button>}
                 </li>
               );
             })}
@@ -361,6 +364,28 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
 
 /* ================================================================== */
 
+/** Louisiana: the suggested article and waiting period for each charge (Arts. 976–978), for staff review. */
+function LaRoutes({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
+  const rows = laSuggestions(c);
+  const verified = (j?.rules ?? []).some((r) => r.lastVerifiedAt);
+  if (!rows.length) return null;
+  return (
+    <Card>
+      <CardHeader icon={Scale} title="Suggested Louisiana route" subtitle="For each charge: the article (La. C.Cr.P. 976–978) and waiting period that appear to apply, from the case details. For your review — not an eligibility decision." />
+      <ul className="divide-y divide-line border-t border-line">
+        {rows.map((r, i) => (
+          <li key={i} className="px-5 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center gap-2"><span className="text-[13.5px] font-medium text-ink">{r.label}</span><Badge tone="neutral">{r.article}</Badge><Badge tone={r.tone}>{r.status}</Badge></div>
+            <div className="mt-0.5 text-[12.5px] text-muted">{r.route}</div>
+            {r.notes.length > 0 && <ul className="mt-1 list-disc pl-5 text-[12.5px] text-muted">{r.notes.map((n) => <li key={n}>{n}</li>)}</ul>}
+          </li>
+        ))}
+      </ul>
+      <p className="border-t border-line px-5 py-2.5 text-[12px] text-muted sm:px-6">Fees: up to $550 per arrest ($250 LSP, up to $200 clerk, $50 DA, $50 sheriff / arresting agency); one fee covers all charges from the same arrest. {verified ? "" : "The Louisiana rules in Jurisdictions haven't been marked verified yet. "}Not legal advice.</p>
+    </Card>
+  );
+}
+
 function ScreeningTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   const exp = useExp();
   const toast = useToast();
@@ -378,6 +403,7 @@ function ScreeningTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   if (!remedy) return <Card className="p-8 text-center text-[14px] text-ink-2">Choose this case&rsquo;s workflow on the Case &amp; charges tab first — each workflow has its own requirements and screening criteria.</Card>;
   return (
     <div className="space-y-5">
+      {c.state === "LA" && !c.draft && <LaRoutes c={c} j={j} />}
       <div className="flex items-start gap-2 rounded-2xl border border-warning/40 bg-warning-soft/50 px-4 py-3 text-[13px] text-warning-ink">
         <ShieldAlert size={16} className="mt-0.5 shrink-0" />
         <span>Administrative screening is preliminary and never guarantees eligibility. It never labels a case legally eligible or ineligible. Outcomes are recorded by a person, using only {remedy?.name ?? "this workflow's"} rules and criteria verified against authoritative sources ({j ? verifiedLabel(j).toLowerCase() : "not configured"}), and anything uncertain goes to qualified legal review.</span>

@@ -6,7 +6,7 @@
  */
 import type { Charge, Custodian, ExpCase, Jurisdiction } from "./config";
 
-export type Needed = { docType: string; reason: string; custodian?: { id: string; name: string } };
+export type Needed = { docType: string; reason: string; custodian?: { id: string; name: string }; optional?: boolean };
 
 export const DOC = {
   history: "Criminal history report",
@@ -17,6 +17,7 @@ export const DOC = {
   setAside: "Set-aside documentation",
   diversion: "Diversion completion documentation",
   supervision: "Probation or parole completion documentation",
+  da: "District Attorney certification",
 } as const;
 
 /** Documents the court minutes normally cover, so they aren't separate requests unless the clerk says so. */
@@ -33,6 +34,7 @@ export function neededRecords(c: ExpCase, j?: Jurisdiction): Needed[] {
   const clerk = pick(cus.find((x) => x.type === "Clerk of court"));
   const agency = c.arrestingAgency.trim() ? pick(cus.find((x) => x.type === "Law enforcement" && norm(x.name).includes(norm(c.arrestingAgency)))) : undefined;
   const pnp = pick(cus.find((x) => /probation|parole/i.test(x.name)));
+  const da = pick(cus.find((x) => /district attorney/i.test(x.name)));
 
   // Every charge, labelled "Charge 2" (or "Docket 9468-13, charge 2" when there's more than one docket).
   const charges = c.dockets.flatMap((d, di) => d.charges.map((ch, ci) => ({ ch, label: c.dockets.length > 1 ? `docket ${d.docketNumber || di + 1}, charge ${ci + 1}` : `charge ${ci + 1}` })));
@@ -54,6 +56,12 @@ export function neededRecords(c: ExpCase, j?: Jurisdiction): Needed[] {
   if (diverted.length) out.push({ docType: DOC.diversion, reason: `${cap(list(diverted))}: diversion. Proof it was completed.` });
   const supervised = !!c.supervision?.trim() || charges.some((x) => /probation|parole/i.test(x.ch.sentence ?? ""));
   if (supervised) out.push({ docType: DOC.supervision, reason: "This case had probation or parole. Court minutes often don't show it was completed.", custodian: pnp });
+  if (c.state === "LA") {
+    const convicted = by((ch) => ch.disposition === "Convicted");
+    const cleared = by((ch) => ["Refused / not prosecuted", "Dismissed", "Acquitted / not guilty", "Diverted / pretrial intervention"].includes(ch.disposition));
+    if (convicted.length) out.push({ docType: DOC.da, reason: `${cap(list(convicted))}: a conviction. The DA certifies the clean waiting period (5 years for a misdemeanor, 10 for a felony) with no new convictions or pending charges.`, custodian: da });
+    else if (cleared.length) out.push({ docType: DOC.da, reason: "Optional: for the fee waiver. The DA certifies no felony convictions and no pending felony charges, so the expungement fees are waived.", custodian: da, optional: true });
+  }
   return out;
 }
 

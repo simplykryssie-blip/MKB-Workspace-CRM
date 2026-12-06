@@ -71,7 +71,7 @@ export function checklistFor(j: Jurisdiction | undefined, remedyId: string | und
 }
 const kindOf = (doc: string): RecordItem["kind"] => (/criminal history/i.test(doc) ? "criminal_history" : /arrest/i.test(doc) ? "arrest" : /minutes/i.test(doc) ? "court_minutes" : /disposition|judgment|dismissal|acquittal|refusal|no-process|set-aside/i.test(doc) ? "disposition" : "other");
 
-export type NewCaseInput = Pick<ExpCase, "jurisdictionId" | "state" | "locality" | "arrestingAgency" | "dockets"> & Partial<Pick<ExpCase, "remedyId" | "localityId" | "arrestDate" | "arrestNumber" | "arrestingJurisdiction" | "supervision" | "sentenceCompleted" | "obligations" | "resolution" | "notes" | "serviceType" | "complexity">>;
+export type NewCaseInput = Pick<ExpCase, "jurisdictionId" | "state" | "locality" | "arrestingAgency" | "dockets"> & Partial<Pick<ExpCase, "remedyId" | "localityId" | "arrestDate" | "arrestNumber" | "arrestingJurisdiction" | "supervision" | "sentenceCompleted" | "completedOn" | "obligations" | "resolution" | "notes" | "serviceType" | "complexity">>;
 
 function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients: () => ClientsApi, role: () => ExpRole) {
   const set = (fn: (s: State) => State) => dispatch({ type: "fn", fn });
@@ -240,7 +240,7 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
         internalNotes: [],
       };
       // Staff-entered cases start with the records their details call for (with the office to ask), not a generic list.
-      if (!draft) c.records = neededRecords(c, j).map((n, i) => ({ id: `${id}-rec${i + 1}`, docType: n.docType, kind: kindOf(n.docType), required: true, status: "not_requested" as const, ...(n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : {}) }));
+      if (!draft) c.records = neededRecords(c, j).map((n, i) => ({ id: `${id}-rec${i + 1}`, docType: n.docType, kind: kindOf(n.docType), required: !n.optional, status: "not_requested" as const, ...(n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : {}) }));
       set((x) => ({ ...x, cases: [...x.cases, c] }));
       logClient(m.clientId, `${m.number}: case ${id} added (${input.state})`, by === "client" ? "client" : "staff");
       return id;
@@ -284,9 +284,9 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       upC(caseId, (c) => ({ ...c, records: c.records.map((r) => { const n = by.get(r.docType.trim().toLowerCase()); return n && !r.custodianName ? { ...r, custodianId: n.custodianId, custodianName: n.custodianName } : r; }) }));
     },
     /** Several checklist entries at once (e.g. everything the case details say is still missing). */
-    addRecords(caseId: string, items: { docType: string; custodianId?: string; custodianName?: string }[]) {
+    addRecords(caseId: string, items: { docType: string; custodianId?: string; custodianName?: string; optional?: boolean }[]) {
       if (!items.length) return;
-      upC(caseId, (c) => ({ ...c, records: [...c.records, ...items.map((n) => ({ id: uid("rec"), docType: n.docType, kind: kindOf(n.docType), required: true, status: "not_requested" as const, ...(n.custodianName ? { custodianId: n.custodianId, custodianName: n.custodianName } : {}) }))] }));
+      upC(caseId, (c) => ({ ...c, records: [...c.records, ...items.map((n) => ({ id: uid("rec"), docType: n.docType, kind: kindOf(n.docType), required: !n.optional, status: "not_requested" as const, ...(n.custodianName ? { custodianId: n.custodianId, custodianName: n.custodianName } : {}) }))] }));
     },
     requestRecord(caseId: string, recId: string, r: Pick<RecordItem, "custodianId" | "custodianName" | "method" | "fee" | "requestedAt">) {
       upC(caseId, (c) => ({ ...c, records: c.records.map((x) => (x.id === recId ? { ...x, ...r, status: "requested", feePaid: r.fee ? false : undefined } : x)) }));
