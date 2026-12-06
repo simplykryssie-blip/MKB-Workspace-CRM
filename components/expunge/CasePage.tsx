@@ -228,7 +228,29 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   const [files, setFiles] = useState<File[]>([]);
   const [missing, setMissing] = useState("");
   useEffect(() => { setForm({ custodianId: "", custodianName: "", method: "Mail", fee: "", date: today() }); }, [req]);
-  useEffect(() => { setFiles([]); }, [rcv]);
+
+  const siblings = exp.cases.filter((x) => x.matterId === c.matterId && x.id !== c.id && !x.draft);
+  const rcvRec = c.records.find((r) => r.id === rcv);
+  const hasVerified = (x: ExpCase) => !!rcvRec && x.records.some((r) => r.status === "verified" && r.docType.trim().toLowerCase() === rcvRec.docType.trim().toLowerCase());
+  const [also, setAlso] = useState<string[]>([]);
+  const [rcvCust, setRcvCust] = useState({ custodianId: "", custodianName: "" });
+  const [custFor, setCustFor] = useState<string | null>(null);
+  const [cust, setCust] = useState({ custodianId: "", custodianName: "" });
+  useEffect(() => {
+    setFiles([]);
+    // A criminal history report covers every arrest, so it's offered to all the other cases by default.
+    setAlso(rcvRec?.kind === "criminal_history" ? siblings.filter((x) => !hasVerified(x)).map((x) => x.id) : []);
+    setRcvCust({ custodianId: rcvRec?.custodianId ?? "", custodianName: rcvRec?.custodianName ?? "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rcv]);
+  useEffect(() => { const r = c.records.find((x) => x.id === custFor); setCust({ custodianId: r?.custodianId ?? "", custodianName: r?.custodianName ?? "" }); }, [custFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickCust = (v: { custodianId: string; custodianName: string }) => { const cu = custodians.find((x) => x.id === v.custodianId); return cu ? { custodianId: cu.id, custodianName: cu.name } : { custodianId: undefined, custodianName: v.custodianName.trim() || undefined }; };
+  const custFields = (pre: string, v: { custodianId: string; custodianName: string }, setVal: (v: { custodianId: string; custodianName: string }) => void) => (
+    <>
+      <SelectField id={`${pre}-cust`} label="Records custodian" value={v.custodianId} onChange={(e) => setVal({ ...v, custodianId: e.target.value })} options={[["", "Other (type below)"], ...custodians.map((x) => [x.id, `${x.name} · ${x.type}`] as [string, string])]} />
+      {!v.custodianId && <TextField id={`${pre}-cname`} label="Custodian name" value={v.custodianName} onChange={(e) => setVal({ ...v, custodianName: e.target.value })} />}
+    </>
+  );
   useEffect(() => { setMissing(""); }, [bad]);
   const docOptions = [...new Set((j?.requiredDocs ?? []).flatMap((r) => r.docs).concat(["Arrest report", "Criminal history report", "Court minutes", "Bill of information or charging document", "Final disposition", "Judgment of conviction", "Sentence information", "Probation or parole completion documentation", "Dismissal or acquittal documentation", "Set-aside documentation", "Other required court or agency record"]))].filter((d) => !c.records.some((r) => r.docType === d));
   const custodians = (j?.custodians ?? []).filter((x) => !x.locality || x.locality === c.locality);
@@ -244,7 +266,7 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
             <li key={r.id} className="flex flex-wrap items-start gap-3 px-5 py-3.5 sm:px-6">
               <div className="min-w-0 flex-1 basis-[55%] sm:basis-auto">
                 <div className="text-[14px] font-medium text-ink">{r.docType}{!r.required && <span className="text-[12px] text-muted"> · optional</span>}</div>
-                <div className="text-[12px] text-muted">{r.custodianName ?? "No custodian yet"}{r.method ? ` · ${r.method}` : ""}{r.requestedAt ? ` · requested ${fmtDate(`${r.requestedAt}T12:00`)}` : ""}{r.fee != null ? ` · fee ${usd(r.fee, 2)} ${r.feePaid ? "(paid)" : "(unpaid)"}` : ""}{r.receivedAt ? ` · received ${fmtDate(`${r.receivedAt}T12:00`)}` : ""}</div>
+                <div className="text-[12px] text-muted">{exp.can.edit ? <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-ink" onClick={() => setCustFor(r.id)} title="Set or change the custodian">{r.custodianName ?? "No custodian yet — set"}</button> : r.custodianName ?? "No custodian yet"}{r.method ? ` · ${r.method}` : ""}{r.requestedAt ? ` · requested ${fmtDate(`${r.requestedAt}T12:00`)}` : ""}{r.fee != null ? ` · fee ${usd(r.fee, 2)} ${r.feePaid ? "(paid)" : "(unpaid)"}` : ""}{r.receivedAt ? ` · received ${fmtDate(`${r.receivedAt}T12:00`)}` : ""}</div>
                 {r.missingInfo && <div className="text-[12.5px] text-danger-ink">{r.missingInfo}</div>}
               </div>
               <Badge tone={RECORD_META[r.status].tone}>{RECORD_META[r.status].label}</Badge>
@@ -274,9 +296,27 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
           <p className="text-[12px] text-muted">MKB sends the request outside this app; this records what was sent.</p>
         </div>
       </Modal>
-      <Modal open={!!rcv} onClose={() => setRcv(null)} title="Record received" description={c.records.find((r) => r.id === rcv)?.docType} footer={<><Button onClick={() => setRcv(null)}>Cancel</Button><Button variant="primary" disabled={!files.length} onClick={() => { exp.receiveRecord(c.id, rcv!, toFiles(files)[0]); toast("Received — verify it next"); setRcv(null); }}>Save</Button></>}>
-        <FilePicker files={files} setFiles={setFiles} label="Attach the record" multiple={false} required />
-        <p className="mt-2 text-[12px] text-muted">Stored as a restricted file on the client record, linked to this case.</p>
+      <Modal open={!!rcv} onClose={() => setRcv(null)} title="Record received" description={c.records.find((r) => r.id === rcv)?.docType} footer={<><Button onClick={() => setRcv(null)}>Cancel</Button><Button variant="primary" disabled={!files.length} onClick={() => { exp.receiveRecord(c.id, rcv!, toFiles(files)[0], "staff", { alsoCaseIds: also, custodian: pickCust(rcvCust) }); toast(also.length ? `Received on ${also.length + 1} cases — verify it next` : "Received — verify it next"); setRcv(null); }}>Save</Button></>}>
+        <div className="space-y-4">
+          <FilePicker files={files} setFiles={setFiles} label="Attach the record" multiple={false} required />
+          {custFields("rv", rcvCust, setRcvCust)}
+          {siblings.length > 0 && (
+            <fieldset className="rounded-xl bg-surface-2 p-3 ring-1 ring-line">
+              <legend className="px-1 text-[12.5px] font-semibold text-ink">Also attach this file to</legend>
+              <div className="mb-2 flex gap-3 text-[12px]"><button type="button" className="text-brand-ink underline" onClick={() => setAlso(siblings.filter((x) => !hasVerified(x)).map((x) => x.id))}>All that need it</button><button type="button" className="text-brand-ink underline" onClick={() => setAlso([])}>None</button></div>
+              <ul className="space-y-1.5">
+                {siblings.map((x) => (
+                  <li key={x.id}><label className="flex items-center gap-2 text-[13px] text-ink"><input type="checkbox" checked={also.includes(x.id)} onChange={(e) => setAlso(e.target.checked ? [...also, x.id] : also.filter((y) => y !== x.id))} />{x.number}<span className="text-muted">· {x.arrestDate ? fmtDate(`${x.arrestDate}T12:00`) : "no arrest date"} · {x.arrestingAgency || "agency not set"}</span>{hasVerified(x) && <span className="text-[11.5px] text-success-ink">already has a verified copy</span>}</label></li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[12px] text-muted">The file is stored once. On each case it fills that record on the checklist (or adds it), and verifying it once verifies it everywhere.</p>
+            </fieldset>
+          )}
+          <p className="text-[12px] text-muted">Stored as a restricted file on the client record, linked to {also.length ? "these cases" : "this case"}.</p>
+        </div>
+      </Modal>
+      <Modal open={!!custFor} onClose={() => setCustFor(null)} title="Records custodian" description={c.records.find((r) => r.id === custFor)?.docType} footer={<><Button onClick={() => setCustFor(null)}>Cancel</Button><Button variant="primary" disabled={!(cust.custodianId || cust.custodianName.trim())} onClick={() => { exp.setRecordCustodian(c.id, custFor!, pickCust(cust) as { custodianId?: string; custodianName?: string }); toast("Custodian saved"); setCustFor(null); }}>Save</Button></>}>
+        <div className="space-y-4">{custFields("cf", cust, setCust)}<p className="text-[12px] text-muted">Who holds this record. Add or edit the list under Jurisdictions → Record custodians.</p></div>
       </Modal>
       <Modal open={!!bad} onClose={() => setBad(null)} title="Mark incomplete" footer={<><Button onClick={() => setBad(null)}>Cancel</Button><Button variant="primary" disabled={!missing.trim()} onClick={() => { exp.verifyRecord(c.id, bad!, false, missing.trim()); toast("Marked incomplete"); setBad(null); }}>Save</Button></>}>
         <TextArea id="bad-note" label="What's missing or incomplete" required value={missing} onChange={(e) => setMissing(e.target.value)} />

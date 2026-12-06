@@ -279,15 +279,40 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       upC(caseId, (c) => ({ ...c, records: c.records.map((x) => (x.id === recId ? { ...x, ...r, status: "requested", feePaid: r.fee ? false : undefined } : x)) }));
       if (BACKEND) void followUpTask(caseId, recId, { requestedAt: r.requestedAt, custodianName: r.custodianName, method: r.method });
     },
-    receiveRecord(caseId: string, recId: string, f: FileIn, by: "client" | "staff" = "staff") {
+    /**
+     * A record arrived. The file is stored once; `alsoCaseIds` (other cases on the same matter) get the same
+     * file on their checklist too — the matching record if it's there and not yet verified, otherwise a new one.
+     */
+    receiveRecord(caseId: string, recId: string, f: FileIn, by: "client" | "staff" = "staff", opts: { alsoCaseIds?: string[]; custodian?: Pick<RecordItem, "custodianId" | "custodianName"> } = {}) {
       const c = C(caseId);
       const rec = c.records.find((x) => x.id === recId)!;
-      const docId = upload(c, f, "Court & agency records", `${rec.docType} — ${c.number}`, by);
+      const others = (opts.alsoCaseIds ?? []).map((id) => get().cases.find((x) => x.id === id)).filter((x): x is ExpCase => !!x && x.id !== caseId && x.matterId === c.matterId && !x.draft);
+      const docId = upload(c, f, "Court & agency records", others.length ? `${rec.docType} — ${[c, ...others].map((x) => x.number).join(", ")}` : `${rec.docType} — ${c.number}`, by);
+      const cust = opts.custodian?.custodianName ? { custodianId: opts.custodian.custodianId, custodianName: opts.custodian.custodianName } : {};
+      const got = (r: RecordItem, keepCustodian = false): RecordItem => ({ ...r, ...(keepCustodian && r.custodianName ? {} : cust), docId, status: "received", receivedAt: nowIso().slice(0, 10), missingInfo: undefined, method: r.method ?? (by === "client" ? "Client provided" : r.method) });
       closeFollowUp(rec.followUpTaskId);
-      upC(caseId, (x) => ({ ...x, records: x.records.map((r) => (r.id === recId ? { ...r, docId, status: "received", receivedAt: nowIso().slice(0, 10), method: r.method ?? (by === "client" ? "Client provided" : r.method) } : r)) }));
+      upC(caseId, (x) => ({ ...x, records: x.records.map((r) => (r.id === recId ? got(r) : r)) }));
+      const same = (r: RecordItem) => r.docType.trim().toLowerCase() === rec.docType.trim().toLowerCase();
+      for (const o of others) {
+        const match = o.records.find((r) => same(r) && r.status !== "verified");
+        if (match) closeFollowUp(match.followUpTaskId);
+        upC(o.id, (x) => ({ ...x, records: match ? x.records.map((r) => (r.id === match.id ? got(r, true) : r)) : [...x.records, got({ id: uid("rec"), docType: rec.docType, kind: rec.kind, required: rec.required, status: "not_requested" })] }));
+      }
     },
+    /** Who holds a record; can be set or changed at any time. */
+    setRecordCustodian(caseId: string, recId: string, cu: Pick<RecordItem, "custodianId" | "custodianName">) {
+      upC(caseId, (c) => ({ ...c, records: c.records.map((r) => (r.id === recId ? { ...r, custodianId: cu.custodianId, custodianName: cu.custodianName } : r)) }));
+    },
+    /** Verifying (or rejecting) a file applies to every case on the matter that has that same file attached. */
     verifyRecord(caseId: string, recId: string, ok: boolean, missingInfo?: string) {
-      upC(caseId, (c) => ({ ...c, records: c.records.map((r) => (r.id === recId ? { ...r, status: ok ? "verified" : "incomplete", missingInfo: ok ? undefined : missingInfo } : r)) }));
+      const c = C(caseId);
+      const docId = c.records.find((r) => r.id === recId)?.docId;
+      const apply = (r: RecordItem): RecordItem => ({ ...r, status: ok ? "verified" : "incomplete", missingInfo: ok ? undefined : missingInfo });
+      upC(caseId, (x) => ({ ...x, records: x.records.map((r) => (r.id === recId ? apply(r) : r)) }));
+      if (!docId) return;
+      for (const o of get().cases.filter((x) => x.id !== caseId && x.matterId === c.matterId)) {
+        if (o.records.some((r) => r.docId === docId && r.status === "received")) upC(o.id, (x) => ({ ...x, records: x.records.map((r) => (r.docId === docId && r.status === "received" ? apply(r) : r)) }));
+      }
     },
     payRecordFee(caseId: string, recId: string) {
       upC(caseId, (c) => ({ ...c, records: c.records.map((r) => (r.id === recId ? { ...r, feePaid: true } : r)) }));

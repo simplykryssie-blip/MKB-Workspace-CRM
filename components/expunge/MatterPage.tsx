@@ -20,7 +20,7 @@ import { FilePicker } from "@/components/biz/BizDialogs";
 import { STAFF, meId, staffById, staffList } from "@/lib/sample/clients";
 import { useClients } from "@/lib/store/clients-store";
 import { matterCases, useExp } from "@/lib/store/exp-store";
-import { ACKNOWLEDGMENTS, ASSIGNMENT_ROLES, COMPLEXITY, FEE_KIND, INTAKE_META, chargeCount, type Complexity, type ExpMatter, type FeeKind, type InfoRequest, type Tri } from "@/lib/expunge/config";
+import { ACKNOWLEDGMENTS, ASSIGNMENT_ROLES, COMPLEXITY, FEE_KIND, INTAKE_META, chargeCount, type Complexity, type ExpCase, type ExpMatter, type FeeKind, type InfoRequest, type Tri } from "@/lib/expunge/config";
 import { casePhase, matterPhase, nextAction, priceFor } from "@/lib/expunge/derive";
 import { fmtDate, fmtDateTime, relTime, usd } from "@/lib/format";
 import { maskDOB } from "@/lib/validation";
@@ -120,6 +120,15 @@ export function MatterPage({ id }: { id: string }) {
 
 /* ================================================================== */
 
+/** A new case starts with the state, parish, workflow and court of the matter's latest case, so they aren't retyped. */
+function startFrom(cs: ExpCase[]): CaseDraft {
+  const last = [...cs].filter((c) => !c.draft).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+  const v = blankCase(last?.jurisdictionId, last?.state);
+  if (!last) return v;
+  const court = last.dockets[0]?.court ?? "";
+  return { ...v, remedyId: last.remedyId ?? v.remedyId, localityId: last.localityId, locality: last.locality, dockets: v.dockets.map((d, i) => (i === 0 ? { ...d, court } : d)) };
+}
+
 function CasesTab({ m }: { m: ExpMatter }) {
   const exp = useExp();
   const toast = useToast();
@@ -132,7 +141,7 @@ function CasesTab({ m }: { m: ExpMatter }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="flex-1 text-[13px] text-muted">Each arrest or court case is its own record, with its own documents, screening, staff, filing history and outcome — even for the same client.</p>
-        <Button variant="primary" icon={Plus} disabled={!exp.can.criminalHistory || !exp.can.edit} onClick={() => { setV(blankCase()); setTried(false); setOpen(true); }}>Add case</Button>
+        <Button variant="primary" icon={Plus} disabled={!exp.can.criminalHistory || !exp.can.edit} onClick={() => { setV(startFrom(cs)); setTried(false); setOpen(true); }}>Add case</Button>
       </div>
       {cs.length === 0 && <Card className="p-10 text-center text-[14px] text-muted">No cases yet. They&rsquo;re added from the client&rsquo;s intake or here.</Card>}
       <div className="grid gap-3 lg:grid-cols-2">
