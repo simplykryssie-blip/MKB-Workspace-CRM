@@ -121,7 +121,9 @@ export type Criterion = { id: string; remedyId: string; question: string; notes?
 
 export type Verified = { lastVerifiedAt?: string; verifiedBy?: string };
 export type Court = { id: string; name: string; clerk: string; clerkContact: string; daOffice?: string; daContact?: string; notes?: string };
-export type Locality = { id: string; name: string; courts: Court[] };
+/** A law-enforcement agency that makes arrests in a parish/county, and the jurisdiction it arrests for. */
+export type Agency = { id: string; name: string; jurisdiction: string };
+export type Locality = { id: string; name: string; courts: Court[]; agencies?: Agency[] };
 export type JRule = { id: string; remedyId: string; title: string; citation: string; description: string; appliesTo: string; waitingPeriod: string; sourceUrl?: string; notes?: string } & Verified;
 export type DocRequirement = { id: string; remedyId: string; caseType: string; docs: string[] } & Verified;
 export type FilingForm = { id: string; remedyId: string; name: string; source: string; url?: string } & Verified;

@@ -155,6 +155,16 @@ export function CaseEditor({ v, setV, client = false }: { v: CaseDraft; setV: (v
   const upD = (id: string, fn: (d: Docket) => Docket) => setV({ ...v, dockets: v.dockets.map((d) => (d.id === id ? fn(d) : d)) });
   const pre = client ? "pc" : "sc";
   const [custom, setCustom] = useState(!v.localityId && !!v.locality);
+  // Arresting agency / jurisdiction: picked from the parish's list (set up under Jurisdictions), or typed when not listed.
+  const loc = j?.localities.find((l) => l.id === v.localityId);
+  const agencies = (loc?.agencies ?? []).filter((a) => a.name.trim());
+  const jurs = [...new Set([...agencies.map((a) => a.jurisdiction.trim()), loc?.name ?? ""].filter(Boolean))];
+  const lists = !client && agencies.length > 0;
+  const [agencyPicked, setAgencyOther] = useState(false);
+  const [jurPicked, setJurOther] = useState(false);
+  const agencyOther = agencyPicked || (!!v.arrestingAgency && !agencies.some((a) => a.name === v.arrestingAgency));
+  const jurOther = jurPicked || (!!v.arrestingJurisdiction && !jurs.includes(v.arrestingJurisdiction));
+  const otherBox = "mt-2 h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-[13.5px] text-ink";
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-3">
@@ -163,10 +173,29 @@ export function CaseEditor({ v, setV, client = false }: { v: CaseDraft; setV: (v
           <SelectField id={`${pre}-loc`} label={j?.localityLabel ?? "Parish / county"} required value={custom ? "__other" : v.localityId ?? ""} onChange={(e) => { const l = j?.localities.find((x) => x.id === e.target.value); setCustom(e.target.value === "__other"); setV({ ...v, localityId: l?.id, locality: l?.name ?? "" }); }} options={[["", `Choose a ${j?.localityLabel.toLowerCase() ?? "locality"}…`], ...(j?.localities ?? []).map((l) => [l.id, l.name] as [string, string]), ["__other", "Other / not listed"]]} />
           {custom && <input aria-label={`${j?.localityLabel ?? "Locality"} name`} value={v.locality} onChange={(e) => setV({ ...v, locality: e.target.value })} placeholder={`${j?.localityLabel ?? "Parish / county"} name`} className="mt-2 h-9 w-full rounded-lg border border-line bg-surface px-2.5 text-[13.5px] text-ink" />}
         </div>
-        <TextField id={`${pre}-agency`} label="Arresting agency" required={!client} value={v.arrestingAgency} onChange={(e) => setV({ ...v, arrestingAgency: e.target.value })} placeholder={client ? "If you know it" : ""} />
+        {lists ? (
+          <div>
+            <SelectField id={`${pre}-agency`} label="Arresting agency" required value={agencyOther ? "__other" : agencies.find((a) => a.name === v.arrestingAgency)?.id ?? ""} onChange={(e) => {
+              const a = agencies.find((x) => x.id === e.target.value);
+              setAgencyOther(e.target.value === "__other");
+              if (a) { const jur = a.jurisdiction.trim(); setJurOther(false); setV({ ...v, arrestingAgency: a.name, arrestingJurisdiction: jur || v.arrestingJurisdiction }); }
+              else setV({ ...v, arrestingAgency: "" });
+            }} options={[["", "Choose an agency…"], ...agencies.map((a) => [a.id, a.name] as [string, string]), ["__other", "Other / not listed"]]} />
+            {agencyOther && <input aria-label="Arresting agency name" value={v.arrestingAgency} onChange={(e) => setV({ ...v, arrestingAgency: e.target.value })} placeholder="Agency name" className={otherBox} />}
+          </div>
+        ) : (
+          <TextField id={`${pre}-agency`} label="Arresting agency" required={!client} value={v.arrestingAgency} onChange={(e) => setV({ ...v, arrestingAgency: e.target.value })} placeholder={client ? "If you know it" : ""} />
+        )}
         <TextField id={`${pre}-date`} label="Arrest date" type="date" value={v.arrestDate ?? ""} onChange={(e) => setV({ ...v, arrestDate: e.target.value || undefined })} />
         <TextField id={`${pre}-num`} label="Arrest or incident number" value={v.arrestNumber ?? ""} onChange={(e) => setV({ ...v, arrestNumber: e.target.value || undefined })} />
-        <TextField id={`${pre}-ajur`} label="Arresting jurisdiction" value={v.arrestingJurisdiction ?? ""} onChange={(e) => setV({ ...v, arrestingJurisdiction: e.target.value || undefined })} />
+        {lists ? (
+          <div>
+            <SelectField id={`${pre}-ajur`} label="Arresting jurisdiction" value={jurOther ? "__other" : v.arrestingJurisdiction ?? ""} onChange={(e) => { setJurOther(e.target.value === "__other"); setV({ ...v, arrestingJurisdiction: e.target.value && e.target.value !== "__other" ? e.target.value : undefined }); }} options={[["", "Choose…"], ...jurs.map((x) => [x, x] as [string, string]), ["__other", "Other / not listed"]]} />
+            {jurOther && <input aria-label="Arresting jurisdiction name" value={v.arrestingJurisdiction ?? ""} onChange={(e) => setV({ ...v, arrestingJurisdiction: e.target.value || undefined })} placeholder="Jurisdiction" className={otherBox} />}
+          </div>
+        ) : (
+          <TextField id={`${pre}-ajur`} label="Arresting jurisdiction" value={v.arrestingJurisdiction ?? ""} onChange={(e) => setV({ ...v, arrestingJurisdiction: e.target.value || undefined })} />
+        )}
       </div>
       {j && (
         <div>

@@ -535,6 +535,18 @@ function JurisdictionsTab() {
                     </div>
                   ))}
                   {admin && <Button size="sm" variant="ghost" icon={Plus} onClick={() => setV({ ...v, localities: v.localities.map((x, j) => (j === i ? { ...x, courts: [...x.courts, { id: nid("ct"), name: "", clerk: "", clerkContact: "" }] } : x)) })}>Add court</Button>}
+                  <p className="pt-1 text-[12px] font-semibold text-muted">Arresting agencies <span className="font-normal">(the choices on a case; picking one fills in its jurisdiction)</span></p>
+                  {(l.agencies ?? []).map((ag, ai) => {
+                    const setAg = (patch: Partial<typeof ag> | null) => setV({ ...v, localities: v.localities.map((x, j) => (j === i ? { ...x, agencies: patch ? (x.agencies ?? []).map((y, yi) => (yi === ai ? { ...y, ...patch } : y)) : (x.agencies ?? []).filter((_, yi) => yi !== ai) } : x)) });
+                    return (
+                      <div key={ag.id} className="grid gap-2 rounded-xl bg-surface-2 p-2.5 ring-1 ring-line sm:grid-cols-[1fr_1fr_auto]">
+                        <input aria-label={`${l.name} agency ${ai + 1} name`} className={inp} value={ag.name} placeholder="Agency (e.g. Lake Charles Police Department)" onChange={(e) => setAg({ name: e.target.value })} />
+                        <input aria-label={`${l.name} agency ${ai + 1} jurisdiction`} className={inp} value={ag.jurisdiction} placeholder="Jurisdiction (e.g. City of Lake Charles)" onChange={(e) => setAg({ jurisdiction: e.target.value })} />
+                        {admin && <Button size="sm" variant="ghost" icon={Trash2} aria-label={`Remove ${ag.name || "agency"}`} onClick={() => setAg(null)} />}
+                      </div>
+                    );
+                  })}
+                  {admin && <Button size="sm" variant="ghost" icon={Plus} onClick={() => setV({ ...v, localities: v.localities.map((x, j) => (j === i ? { ...x, agencies: [...(x.agencies ?? []), { id: nid("ag"), name: "", jurisdiction: x.name }] } : x)) })}>Add arresting agency</Button>}
                 </li>
               ))}
             </ul>
