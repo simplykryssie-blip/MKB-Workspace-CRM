@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useClientGate } from "@/components/team/AccessGuard";
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, ArrowRight, BadgeCheck, Check, ClipboardList, Download, FilePlus2, FileSearch, FileText, Gavel, LayoutGrid, Lock, MoreHorizontal, Pause, PenLine, Play, Plus, RotateCcw, Scale, Send, ShieldAlert, ShieldCheck, Trash2, UploadCloud, XCircle } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, BadgeCheck, Check, CheckCircle2, Circle, ClipboardList, Download, FilePlus2, FileSearch, FileText, Gavel, LayoutGrid, ListChecks, Lock, MinusCircle, MoreHorizontal, Pause, PenLine, Play, Plus, RotateCcw, Scale, Send, ShieldAlert, ShieldCheck, Trash2, UploadCloud, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -18,6 +18,7 @@ import { STAFF, SAMPLE_NOW, staffById, meId, staffList } from "@/lib/sample/clie
 import { useClients } from "@/lib/store/clients-store";
 import { useExp } from "@/lib/store/exp-store";
 import { CASE_FLOW, CASE_STATUSES, PREP_META, RECORD_METHODS, RECORD_META, SCREENING_OUTCOMES, chargeCount, verifiedLabel, type CaseStatus, type ExpCase, type ExpMatter, type Jurisdiction, type ScreeningOutcome } from "@/lib/expunge/config";
+import { COVERED_BY_MINUTES, hasRecord, neededRecords, notNeeded } from "@/lib/expunge/needed";
 import { approvalBlockers, casePhase, nextAction } from "@/lib/expunge/derive";
 import { fmtDate, fmtDateTime, relTime, usd } from "@/lib/format";
 import { CaseEditor, Masked, NotLegalAdvice, OutcomeBadge, OwnerBadge, PhaseBadge, Restricted, RoleSwitcher, StatusBadge, TriField, caseErrors, draftFrom, matterHref, useHashTab, type CaseDraft } from "./ExpParts";
@@ -227,7 +228,7 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   const [form, setForm] = useState({ custodianId: "", custodianName: "", method: "Mail" as (typeof RECORD_METHODS)[number], fee: "", date: today() });
   const [files, setFiles] = useState<File[]>([]);
   const [missing, setMissing] = useState("");
-  useEffect(() => { setForm({ custodianId: "", custodianName: "", method: "Mail", fee: "", date: today() }); }, [req]);
+  useEffect(() => { const r = c.records.find((x) => x.id === req); setForm({ custodianId: r?.custodianId ?? "", custodianName: r?.custodianId ? "" : r?.custodianName ?? "", method: "Mail", fee: "", date: today() }); }, [req]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const siblings = exp.cases.filter((x) => x.matterId === c.matterId && x.id !== c.id && !x.draft);
   const rcvRec = c.records.find((r) => r.id === rcv);
@@ -254,8 +255,41 @@ function RecordsTab({ c, j }: { c: ExpCase; j?: Jurisdiction }) {
   useEffect(() => { setMissing(""); }, [bad]);
   const docOptions = [...new Set((j?.requiredDocs ?? []).flatMap((r) => r.docs).concat(["Arrest report", "Criminal history report", "Court minutes", "Bill of information or charging document", "Final disposition", "Judgment of conviction", "Sentence information", "Probation or parole completion documentation", "Dismissal or acquittal documentation", "Set-aside documentation", "Other required court or agency record"]))].filter((d) => !c.records.some((r) => r.docType === d));
   const custodians = (j?.custodians ?? []).filter((x) => !x.locality || x.locality === c.locality);
+  const needed = neededRecords(c, j);
+  const missingNeeded = needed.filter((n) => !hasRecord(c, n.docType));
+  const noOffice = needed.filter((n) => n.custodian && c.records.some((r) => r.docType.trim().toLowerCase() === n.docType.trim().toLowerCase() && !r.custodianName));
+  const toFill = (xs: typeof needed) => xs.map((n) => ({ docType: n.docType, custodianId: n.custodian?.id, custodianName: n.custodian?.name }));
+  const extra = notNeeded(c, needed);
   return (
     <div className="space-y-5">
+      {!c.draft && (needed.length > 0) && (
+        <Card>
+          <CardHeader icon={ListChecks} title="What this case needs" subtitle="Worked out from the charges, dispositions and probation on this case. Update the case details and this list updates too." action={exp.can.edit && (missingNeeded.length > 0 || noOffice.length > 0) && <Button size="sm" variant="primary" icon={Plus} onClick={() => { exp.fillCustodians(c.id, toFill(noOffice)); exp.addRecords(c.id, toFill(missingNeeded)); toast(missingNeeded.length ? `Added ${missingNeeded.length} to the checklist${noOffice.length ? " and filled in the offices" : ""}` : "Filled in the offices"); }}>{missingNeeded.length ? `Add ${missingNeeded.length === 1 ? "it" : `all ${missingNeeded.length}`} to checklist` : "Fill in the offices"}</Button>} />
+          <ul className="divide-y divide-line border-t border-line">
+            {needed.map((n) => {
+              const have = hasRecord(c, n.docType);
+              return (
+                <li key={n.docType} className="flex items-start gap-3 px-5 py-3 sm:px-6">
+                  {have ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-label="On the checklist" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0 text-muted" aria-label="Not on the checklist yet" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[13.5px] font-medium text-ink">{n.docType}</div>
+                    <div className="text-[12.5px] text-muted">{n.reason}{n.custodian ? <> Request from <span className="text-ink-2">{n.custodian.name}</span>.</> : ""}</div>
+                  </div>
+                  {!have && exp.can.edit && <Button size="sm" onClick={() => { exp.addRecord(c.id, n.docType, true, n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : undefined); toast("Added to the checklist"); }}>Add</Button>}
+                </li>
+              );
+            })}
+            {extra.map((r) => (
+              <li key={r.id} className="flex items-start gap-3 px-5 py-3 sm:px-6">
+                <MinusCircle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                <div className="min-w-0 flex-1"><div className="text-[13.5px] font-medium text-ink">{r.docType}</div><div className="text-[12.5px] text-muted">{COVERED_BY_MINUTES.some((d) => d.toLowerCase() === r.docType.toLowerCase()) ? "Usually covered by the certified court minutes, so it isn't a separate request." : "Not needed based on this case's details."}</div></div>
+                {exp.can.edit && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => { exp.removeRecord(c.id, r.id); toast("Removed from the checklist"); }}>Remove</Button>}
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-line px-5 py-2.5 text-[12px] text-muted sm:px-6">A planning aid, not legal advice. {j?.stateName ?? "This state"}&apos;s rules and the clerk&apos;s instructions decide what a filing needs.</p>
+        </Card>
+      )}
       <Card>
         <CardHeader icon={FileSearch} title="Records checklist" subtitle={`From the ${j?.stateName ?? c.state} configuration for this case type — customize per case`} action={
           <div className="flex flex-wrap gap-2"><select aria-label="Add a record" value={addDoc} onChange={(e) => setAddDoc(e.target.value)} className="h-8 rounded-lg border border-line bg-surface px-2 text-[13px] text-ink-2"><option value="">Add a record…</option>{docOptions.map((d) => <option key={d} value={d}>{d}</option>)}</select><Button size="sm" icon={Plus} disabled={!addDoc || !exp.can.edit} onClick={() => { exp.addRecord(c.id, addDoc); setAddDoc(""); toast("Record added to the checklist"); }}>Add</Button></div>

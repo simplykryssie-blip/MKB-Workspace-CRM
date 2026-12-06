@@ -14,6 +14,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { BACKEND, RemoteError, call, debouncer, notify, pendingClientCreates } from "@/lib/sync/remote";
+import { neededRecords } from "@/lib/expunge/needed";
 import { EXP_CASES, EXP_JURISDICTIONS, EXP_MATTERS, EXP_PRICES, EXP_SERVICES } from "@/lib/sample/exp-seed";
 import { SAMPLE_NOW, staffById, meId } from "@/lib/sample/clients";
 import { nowIso, useClients } from "@/lib/store/clients-store";
@@ -68,7 +69,7 @@ export function checklistFor(j: Jurisdiction | undefined, remedyId: string | und
   const lists = j.requiredDocs.filter((r) => r.remedyId === remedyId).filter((r) => r.caseType === "Any case" || (r.caseType.startsWith("Conviction") && disp.includes("Convicted")) || (r.caseType.startsWith("Dismissal") && disp.some((x) => ["Dismissed", "Acquitted / not guilty", "Refused / not prosecuted"].includes(x))) || (r.caseType.startsWith("Deferred") && disp.some((x) => ["Deferred adjudication", "Diverted / pretrial intervention"].includes(x))));
   return [...new Set(lists.flatMap((l) => l.docs))];
 }
-const kindOf = (doc: string): RecordItem["kind"] => (/criminal history/i.test(doc) ? "criminal_history" : /arrest/i.test(doc) ? "arrest" : /minutes/i.test(doc) ? "court_minutes" : /disposition|judgment|dismissal|acquittal/i.test(doc) ? "disposition" : "other");
+const kindOf = (doc: string): RecordItem["kind"] => (/criminal history/i.test(doc) ? "criminal_history" : /arrest/i.test(doc) ? "arrest" : /minutes/i.test(doc) ? "court_minutes" : /disposition|judgment|dismissal|acquittal|refusal|no-process|set-aside/i.test(doc) ? "disposition" : "other");
 
 export type NewCaseInput = Pick<ExpCase, "jurisdictionId" | "state" | "locality" | "arrestingAgency" | "dockets"> & Partial<Pick<ExpCase, "remedyId" | "localityId" | "arrestDate" | "arrestNumber" | "arrestingJurisdiction" | "supervision" | "sentenceCompleted" | "obligations" | "resolution" | "notes" | "serviceType" | "complexity">>;
 
@@ -238,6 +239,8 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
         history: [{ at: nowIso(), byId: by === "client" ? "client" : meId(), status: "Not Started", note: by === "client" ? "added by the client in the portal" : "case created" }],
         internalNotes: [],
       };
+      // Staff-entered cases start with the records their details call for (with the office to ask), not a generic list.
+      if (!draft) c.records = neededRecords(c, j).map((n, i) => ({ id: `${id}-rec${i + 1}`, docType: n.docType, kind: kindOf(n.docType), required: true, status: "not_requested" as const, ...(n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : {}) }));
       set((x) => ({ ...x, cases: [...x.cases, c] }));
       logClient(m.clientId, `${m.number}: case ${id} added (${input.state})`, by === "client" ? "client" : "staff");
       return id;
@@ -272,8 +275,18 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
     },
 
     /* ---------------- Records ---------------- */
-    addRecord(caseId: string, docType: string, required = true) {
-      upC(caseId, (c) => ({ ...c, records: [...c.records, { id: uid("rec"), docType, kind: kindOf(docType), required, status: "not_requested" }] }));
+    addRecord(caseId: string, docType: string, required = true, cu?: Pick<RecordItem, "custodianId" | "custodianName">) {
+      upC(caseId, (c) => ({ ...c, records: [...c.records, { id: uid("rec"), docType, kind: kindOf(docType), required, status: "not_requested", ...(cu?.custodianName ? { custodianId: cu.custodianId, custodianName: cu.custodianName } : {}) }] }));
+    },
+    /** Fill in the office on checklist entries that don't have one yet (matched by document type). */
+    fillCustodians(caseId: string, items: { docType: string; custodianId?: string; custodianName?: string }[]) {
+      const by = new Map(items.filter((n) => n.custodianName).map((n) => [n.docType.trim().toLowerCase(), n]));
+      upC(caseId, (c) => ({ ...c, records: c.records.map((r) => { const n = by.get(r.docType.trim().toLowerCase()); return n && !r.custodianName ? { ...r, custodianId: n.custodianId, custodianName: n.custodianName } : r; }) }));
+    },
+    /** Several checklist entries at once (e.g. everything the case details say is still missing). */
+    addRecords(caseId: string, items: { docType: string; custodianId?: string; custodianName?: string }[]) {
+      if (!items.length) return;
+      upC(caseId, (c) => ({ ...c, records: [...c.records, ...items.map((n) => ({ id: uid("rec"), docType: n.docType, kind: kindOf(n.docType), required: true, status: "not_requested" as const, ...(n.custodianName ? { custodianId: n.custodianId, custodianName: n.custodianName } : {}) }))] }));
     },
     requestRecord(caseId: string, recId: string, r: Pick<RecordItem, "custodianId" | "custodianName" | "method" | "fee" | "requestedAt">) {
       upC(caseId, (c) => ({ ...c, records: c.records.map((x) => (x.id === recId ? { ...x, ...r, status: "requested", feePaid: r.fee ? false : undefined } : x)) }));
