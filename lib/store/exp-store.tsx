@@ -105,6 +105,28 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
     if (!BACKEND || !taskId) return;
     void (remove ? call("DELETE", `/api/calendar/tasks/${encodeURIComponent(taskId)}`) : call("POST", `/api/calendar/tasks/${encodeURIComponent(taskId)}/done`, { done: true })).catch(() => {});
   };
+  /** A follow-up shared by several records (one office request) is closed only when the last of them comes in. */
+  const closeShared = (taskId: string | undefined, except: string[], remove = false) => {
+    if (!taskId) return;
+    const still = get().cases.some((c) => c.records.some((r) => r.followUpTaskId === taskId && !except.includes(r.id) && r.status === "requested"));
+    if (!still) closeFollowUp(taskId, remove);
+  };
+  const groupFollowUp = async (items: { caseId: string; recId: string }[], req: { requestedAt?: string; custodianName?: string; method?: string }) => {
+    if (!req.requestedAt) return;
+    const c = C(items[0].caseId);
+    const m = M(c.matterId);
+    const recs = items.map(({ caseId, recId }) => ({ c: C(caseId), r: C(caseId).records.find((x) => x.id === recId) })).filter((x) => x.r);
+    const due = new Date(new Date(`${req.requestedAt.slice(0, 10)}T12:00`).getTime() + 21 * 86400000).toISOString().slice(0, 10);
+    try {
+      const r = await call<{ task: { id: string } }>("POST", "/api/calendar/tasks", {
+        title: `Follow up: ${recs.length} record${recs.length > 1 ? "s" : ""} from ${req.custodianName || "the office"} (${m.number})`, dueAt: due, priority: "normal", service: "expunge",
+        assigneeId: c.assignedTo || undefined, contact: { type: "client", id: c.clientId }, notes: `Requested ${req.requestedAt.slice(0, 10)}${req.method ? ` by ${req.method}` : ""}: ${recs.map((x) => `${x.r!.docType} (${x.c.number})`).join("; ")}. Expected within about 21 days.`.slice(0, 4000),
+      });
+      for (const { caseId, recId } of items) upC(caseId, (x) => ({ ...x, records: x.records.map((y) => (y.id === recId ? { ...y, followUpTaskId: r.task.id } : y)) }));
+    } catch (e) {
+      notify(`The request was saved, but its follow-up couldn't be added to the calendar — ${e instanceof Error ? e.message : "add it there by hand"}.`);
+    }
+  };
   /** Live CRM: the court date goes on the assigned staff member's calendar (and moves if the court changes it). */
   const putHearingOnCalendar = async (caseId: string, hearingAt: string, note: string) => {
     const c = C(caseId);
@@ -241,6 +263,8 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       };
       // Staff-entered cases start with the records their details call for (with the office to ask), not a generic list.
       if (!draft) c.records = neededRecords(c, j).map((n, i) => ({ id: `${id}-rec${i + 1}`, docType: n.docType, kind: kindOf(n.docType), required: !n.optional, status: "not_requested" as const, ...(n.custodian ? { custodianId: n.custodian.id, custodianName: n.custodian.name } : {}) }));
+      // The Right to Review already came in on the matter: the case's criminal history is that report, not a new request.
+      if (!draft && m.rtr?.receivedAt) c.records = c.records.map((r) => (r.kind === "criminal_history" ? { ...r, status: "received" as const, receivedAt: m.rtr!.receivedAt, requestedAt: m.rtr!.orderedAt, docId: m.rtr!.docId } : r));
       set((x) => ({ ...x, cases: [...x.cases, c] }));
       logClient(m.clientId, `${m.number}: case ${id} added (${input.state})`, by === "client" ? "client" : "staff");
       return id;
@@ -274,6 +298,23 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       upC(caseId, (c) => ({ ...c, internalNotes: [{ id: uid("n"), authorId, body, at: nowIso() }, ...c.internalNotes] }));
     },
 
+    /** The client's Right to Review was ordered / arrived (matter level). Arrival fills every case's criminal history record. */
+    markRtr(matterId: string, step: "ordered" | "received", date: string, f?: FileIn) {
+      const m = M(matterId);
+      // No new file: reuse the report already on the matter or attached to one of its cases.
+      const onFile = get().cases.filter((x) => x.matterId === matterId).flatMap((x) => x.records).filter((r) => r.kind === "criminal_history" && r.docId).sort((a, b) => (b.receivedAt ?? "").localeCompare(a.receivedAt ?? ""))[0]?.docId;
+      const docId = f ? clients().uploadDocument(m.clientId, { name: `Right to Review (criminal history) — ${m.number}`, service: "expunge", category: "Court & agency records", sensitive: true, sizeKb: f.sizeKb, file: (f as { file?: File }).file, expMatterId: matterId, by: "staff" }) : m.rtr?.docId ?? onFile;
+      upM(matterId, (x) => ({ ...x, rtr: step === "ordered" ? { ...x.rtr, orderedAt: date } : { ...x.rtr, orderedAt: x.rtr?.orderedAt, receivedAt: date, docId } }));
+      if (step === "received")
+        for (const c of get().cases.filter((x) => x.matterId === matterId && !x.draft))
+          upC(c.id, (x) => ({ ...x, records: x.records.map((r) => (r.kind === "criminal_history" && r.status !== "verified" ? (closeShared(r.followUpTaskId, [r.id]), { ...r, status: "received" as const, receivedAt: date, docId: docId ?? r.docId }) : r)) }));
+      logClient(m.clientId, `${m.number}: Right to Review ${step}`);
+    },
+    /** A plain-language update to the client (portal message). */
+    messageClient(matterId: string, body: string) {
+      msg(M(matterId), body);
+    },
+
     /* ---------------- Records ---------------- */
     addRecord(caseId: string, docType: string, required = true, cu?: Pick<RecordItem, "custodianId" | "custodianName">) {
       upC(caseId, (c) => ({ ...c, records: [...c.records, { id: uid("rec"), docType, kind: kindOf(docType), required, status: "not_requested", ...(cu?.custodianName ? { custodianId: cu.custodianId, custodianName: cu.custodianName } : {}) }] }));
@@ -292,6 +333,11 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       upC(caseId, (c) => ({ ...c, records: c.records.map((x) => (x.id === recId ? { ...x, ...r, status: "requested", feePaid: r.fee ? false : undefined } : x)) }));
       if (BACKEND) void followUpTask(caseId, recId, { requestedAt: r.requestedAt, custodianName: r.custodianName, method: r.method });
     },
+    /** One request to one office covering several records (any cases on the matter): one follow-up on the calendar. */
+    requestRecords(items: { caseId: string; recId: string }[], r: Pick<RecordItem, "custodianId" | "custodianName" | "method" | "fee" | "requestedAt">) {
+      items.forEach(({ caseId, recId }, i) => upC(caseId, (c) => ({ ...c, records: c.records.map((x) => (x.id === recId ? { ...x, ...r, fee: i === 0 ? r.fee : undefined, feePaid: i === 0 && r.fee ? false : undefined, status: "requested" } : x)) })));
+      if (BACKEND && items.length) void groupFollowUp(items, r);
+    },
     /**
      * A record arrived. The file is stored once; `alsoCaseIds` (other cases on the same matter) get the same
      * file on their checklist too — the matching record if it's there and not yet verified, otherwise a new one.
@@ -303,12 +349,12 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       const docId = upload(c, f, "Court & agency records", others.length ? `${rec.docType} — ${[c, ...others].map((x) => x.number).join(", ")}` : `${rec.docType} — ${c.number}`, by);
       const cust = opts.custodian?.custodianName ? { custodianId: opts.custodian.custodianId, custodianName: opts.custodian.custodianName } : {};
       const got = (r: RecordItem, keepCustodian = false): RecordItem => ({ ...r, ...(keepCustodian && r.custodianName ? {} : cust), docId, status: "received", receivedAt: nowIso().slice(0, 10), missingInfo: undefined, method: r.method ?? (by === "client" ? "Client provided" : r.method) });
-      closeFollowUp(rec.followUpTaskId);
+      closeShared(rec.followUpTaskId, [rec.id, ...others.flatMap((o) => o.records.filter((r) => r.followUpTaskId === rec.followUpTaskId).map((r) => r.id))]);
       upC(caseId, (x) => ({ ...x, records: x.records.map((r) => (r.id === recId ? got(r) : r)) }));
       const same = (r: RecordItem) => r.docType.trim().toLowerCase() === rec.docType.trim().toLowerCase();
       for (const o of others) {
         const match = o.records.find((r) => same(r) && r.status !== "verified");
-        if (match) closeFollowUp(match.followUpTaskId);
+        if (match) closeShared(match.followUpTaskId, [match.id]);
         upC(o.id, (x) => ({ ...x, records: match ? x.records.map((r) => (r.id === match.id ? got(r, true) : r)) : [...x.records, got({ id: uid("rec"), docType: rec.docType, kind: rec.kind, required: rec.required, status: "not_requested" })] }));
       }
     },
@@ -331,7 +377,7 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
       upC(caseId, (c) => ({ ...c, records: c.records.map((r) => (r.id === recId ? { ...r, feePaid: true } : r)) }));
     },
     removeRecord(caseId: string, recId: string) {
-      closeFollowUp(C(caseId).records.find((r) => r.id === recId)?.followUpTaskId, true);
+      closeShared(C(caseId).records.find((r) => r.id === recId)?.followUpTaskId, [recId], true);
       upC(caseId, (c) => ({ ...c, records: c.records.filter((r) => r.id !== recId) }));
     },
 

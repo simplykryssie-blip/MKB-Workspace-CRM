@@ -357,6 +357,8 @@ export type ExpMatter = {
   /** The submitted Expungement Relief intake this matter was opened from. */
   intakeId?: string;
   /** The client accepted the engagement letter (versions + who, when and how). Recorded once, by the server. */
+  /** The client's Right to Review (state criminal history), tracked on the matter before any case exists. */
+  rtr?: { orderedAt?: string; receivedAt?: string; docId?: string };
   engagement?: { letterKey: "exp"; version: number; termsVersion: number; acceptedName: string; acceptedAt: string; method: "in_office" | "paper" | "online"; recordedBy?: string };
 };
 

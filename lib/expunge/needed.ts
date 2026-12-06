@@ -56,7 +56,9 @@ export function neededRecords(c: ExpCase, j?: Jurisdiction): Needed[] {
   if (diverted.length) out.push({ docType: DOC.diversion, reason: `${cap(list(diverted))}: diversion. Proof it was completed.` });
   const supervised = !!c.supervision?.trim() || charges.some((x) => /probation|parole/i.test(x.ch.sentence ?? ""));
   if (supervised) out.push({ docType: DOC.supervision, reason: "This case had probation or parole. Court minutes often don't show it was completed.", custodian: pnp });
-  if (c.state === "LA") {
+  // The DA certification comes last: only once every charge's outcome is known from the records.
+  const unresolved = charges.some((x) => !isHold(x.ch) && (x.ch.disposition === "Unknown" || x.ch.disposition === "Pending"));
+  if (c.state === "LA" && !unresolved) {
     const convicted = by((ch) => ch.disposition === "Convicted");
     const cleared = by((ch) => ["Refused / not prosecuted", "Dismissed", "Acquitted / not guilty", "Diverted / pretrial intervention"].includes(ch.disposition));
     if (convicted.length) out.push({ docType: DOC.da, reason: `${cap(list(convicted))}: a conviction. The DA certifies the clean waiting period (5 years for a misdemeanor, 10 for a felony) with no new convictions or pending charges.`, custodian: da });

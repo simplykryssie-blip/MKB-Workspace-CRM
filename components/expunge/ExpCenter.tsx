@@ -5,7 +5,7 @@ import { useLeads } from "@/lib/store/leads-store";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheck, CalendarClock, CheckCircle2, ClipboardList, FileSearch, FileText, Gavel, Hourglass, Inbox, LayoutGrid, Landmark, Lock, PauseCircle, PenLine, Plus, Receipt, RotateCcw, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash2, Users, X } from "lucide-react";
+import { BookOpen, BadgeCheck, CalendarClock, CheckCircle2, ClipboardList, FileSearch, FileText, Gavel, Hourglass, Inbox, LayoutGrid, Landmark, Lock, PauseCircle, PenLine, Plus, Receipt, RotateCcw, Scale, Search, Send, ShieldAlert, ShieldCheck, Trash2, Users, X } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -66,6 +66,7 @@ export function ExpCenter() {
         actions={
           <>
             <RoleSwitcher />
+            <Button variant="ghost" icon={BookOpen} href="/services/record-expungement/procedure">Staff procedure</Button>
             {!BACKEND && <Button variant="ghost" icon={RotateCcw} aria-label="Reset sample data" title="Reset sample data" className="px-2.5" onClick={() => { if (confirm("Reset expungement and client sample data?")) { exp.reset(); clientStore.reset(); toast("Sample data reset"); } }} />}
             <Button variant="primary" icon={Plus} disabled={!exp.can.edit} onClick={() => setNewOpen(true)}>New inquiry</Button>
           </>

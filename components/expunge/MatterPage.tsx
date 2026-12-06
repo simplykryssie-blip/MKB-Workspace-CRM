@@ -25,6 +25,7 @@ import { casePhase, matterPhase, nextAction, priceFor } from "@/lib/expunge/deri
 import { fmtDate, fmtDateTime, relTime, usd } from "@/lib/format";
 import { maskDOB } from "@/lib/validation";
 import type { Client, InvoiceLine } from "@/lib/types";
+import { ProcessPanel } from "./ProcessPanel";
 import { CaseEditor, SsnField, Masked, NotLegalAdvice, OutcomeBadge, OwnerBadge, PhaseBadge, Restricted, RoleSwitcher, SecurityNote, StatusBadge, TriField, blankCase, caseErrors, caseHref, portalHref, useHashTab, type CaseDraft } from "./ExpParts";
 
 const TABS = [
@@ -103,6 +104,7 @@ export function MatterPage({ id }: { id: string }) {
       <div className="mt-5">
         {tab === "cases" && (
           <div className="space-y-5">
+            {exp.can.criminalHistory && <ProcessPanel m={m} />}
             <ServiceEngagementCard e={m.engagement} letterName="Expungement Relief letter" letterUrl={`/api/exp/matters/${encodeURIComponent(m.id)}/letter`} when="The client accepts the letter before MKB prepares any documents — or send it from the client's Signatures tab to sign online" canRecord={exp.can.edit} onAccept={(a) => exp.acceptEngagement(m.id, a)} />
             <CasesTab m={m} />
           </div>

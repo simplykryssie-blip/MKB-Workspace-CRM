@@ -7,6 +7,7 @@ import {
 import { Badge, type Tone } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
+import { CLIENT_STAGES } from "@/lib/expunge/client-stages";
 
 /* The client portal: the client's own services, to-dos, documents, invoices and messages. The server checks everything. */
 
@@ -143,7 +144,7 @@ function HomeTab({ go, onChange }: { go: (k: TabKey) => void; onChange: () => vo
         {data.todos.length ? data.todos.map((t) => <TodoRow key={t.id} t={t} onDone={reload} />) : <Empty icon={CheckCircle2}>Nothing to do right now. We&rsquo;ll email you when we need something.</Empty>}
       </Section>
       <Section title="Your services">
-        {data.services.length ? data.services.map((s, i) => (
+        {data.services.length ? data.services.map((s, i) => s.service === "expunge" ? <ExpTracker key={i} title={s.title} status={s.status} /> : (
           <Row key={i}>
             <span className="min-w-0 flex-1"><span className="block text-[14.5px] font-semibold text-ink">{s.title}</span><span className="block text-[12.5px] text-muted">{s.name}{s.detail ? ` · ${s.detail}` : ""}</span></span>
             <Badge tone={statusTone(s.status)}>{s.status}</Badge>
@@ -151,6 +152,20 @@ function HomeTab({ go, onChange }: { go: (k: TabKey) => void; onChange: () => vo
         )) : <Empty icon={ClipboardList}>Your services will show here once MKB sets them up.</Empty>}
       </Section>
     </>
+  );
+}
+/** Expungement: where the client is in the process, in plain language, and what comes next. */
+function ExpTracker({ title, status }: { title: string; status: string }) {
+  const done = status === "Complete";
+  const at = done ? CLIENT_STAGES.length - 1 : Math.max(0, CLIENT_STAGES.findIndex((x) => x.stage === status));
+  const cur = CLIENT_STAGES[at];
+  return (
+    <div className="mb-2 rounded-2xl border border-line bg-surface p-4">
+      <div className="flex items-center gap-2"><span className="min-w-0 flex-1 text-[14.5px] font-semibold text-ink">{title}</span><Badge tone={done ? "success" : "info"}>{cur.title}</Badge></div>
+      <ol className="mt-3 flex gap-1" aria-label="Progress">{CLIENT_STAGES.map((x, i) => <li key={x.stage} title={x.title} className={`h-1.5 flex-1 rounded-full ${i <= at ? "bg-accent" : "bg-line"}`} />)}</ol>
+      <p className="mt-2 text-[13px] text-ink-2"><span className="font-semibold">Step {at + 1} of {CLIENT_STAGES.length}: {cur.title}.</span> {cur.text}</p>
+      {!done && at + 1 < CLIENT_STAGES.length && <p className="mt-1 text-[12.5px] text-muted">Next: {CLIENT_STAGES[at + 1].title}</p>}
+    </div>
   );
 }
 const statusTone = (s: string): Tone => (/complete|accepted|closed|ready$|reports ready/i.test(s) ? "success" : /your|need|waiting on your|signature|attention|questions/i.test(s) ? "warning" : "info");
