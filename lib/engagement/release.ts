@@ -1,6 +1,6 @@
 /**
  * Documents MKB can send for an online signature besides engagement letters.
- * The records release is a starting draft for the Owner's attorney to review.
+ * Wording is MKB's own; edit it here when it changes.
  * Format (same as letters): "## " heading, "- " bullet, blank line = new paragraph.
  * {{clientName}} and {{date}} are filled in when it's sent.
  */

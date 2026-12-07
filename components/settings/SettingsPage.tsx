@@ -108,7 +108,7 @@ function LettersEditor() {
 
       <div className="space-y-5">
         <Card>
-          <CardHeader icon={FileSignature} title={LETTER_INFO[key].name} subtitle={LETTER_INFO[key].when} action={<Badge tone="warning">Draft — attorney review recommended</Badge>} />
+          <CardHeader icon={FileSignature} title={LETTER_INFO[key].name} subtitle={LETTER_INFO[key].when} />
           <div className="space-y-4 px-5 pb-5 sm:px-6">
             {!canEdit && <p className="rounded-xl bg-surface-2 px-3 py-2 text-[13px] text-muted">You can read these letters. Editing needs the &ldquo;Manage settings&rdquo; permission.</p>}
             <div className="flex flex-wrap gap-2">

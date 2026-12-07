@@ -3,8 +3,6 @@
  * Settings → Engagement letters; every saved edit becomes a new version and
  * each client's acceptance records the exact versions they agreed to.
  *
- * DRAFT wording — MKB's attorney should review before clients sign.
- *
  * Format: "## " starts a heading, "- " starts a bullet, a blank line starts a
  * new paragraph. Placeholders in {{double braces}} are filled in when shown.
  */

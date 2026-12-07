@@ -3,8 +3,7 @@
  * before they can use the CRM. Shared by the server and the screens.
  *
  * Wording is editable in Settings → Staff onboarding; each edit is a new version and the
- * version someone signed is kept with their signature. These defaults are starting drafts
- * for the Owner's attorney to review.
+ * version someone signed is kept with their signature.
  *
  * Text format (same as engagement letters): "## " starts a heading, "- " a bullet,
  * blank line = new paragraph. {{name}} = the signer, {{company}} = MKB Financial Group,
