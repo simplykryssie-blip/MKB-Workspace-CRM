@@ -359,6 +359,8 @@ export type ExpMatter = {
   /** The client accepted the engagement letter (versions + who, when and how). Recorded once, by the server. */
   /** The client's Right to Review (state criminal history), tracked on the matter before any case exists. */
   rtr?: { orderedAt?: string; receivedAt?: string; docId?: string };
+  /** The client's signed Authorization to Request and Release Records (online via Signatures, or on paper). Valid one year. */
+  release?: { signedAt: string; signedName?: string; method: "online" | "paper"; fileId?: string; recordedBy?: string };
   engagement?: { letterKey: "exp"; version: number; termsVersion: number; acceptedName: string; acceptedAt: string; method: "in_office" | "paper" | "online"; recordedBy?: string };
 };
 

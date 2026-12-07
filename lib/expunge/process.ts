@@ -50,6 +50,16 @@ export function rightToReview(m: ExpMatter, cases: ExpCase[]) {
   return { ordered, received, age };
 }
 
+/** The client's records release: signed and less than a year old. */
+export function releaseStatus(m: ExpMatter): { ok: boolean; expired: boolean; signedAt?: string; expiresOn?: string } {
+  if (!m.release) return { ok: false, expired: false };
+  const d = new Date(m.release.signedAt.length <= 10 ? `${m.release.signedAt}T12:00:00` : m.release.signedAt);
+  d.setFullYear(d.getFullYear() + 1);
+  const expiresOn = d.toISOString().slice(0, 10);
+  const expired = d.getTime() < Date.now();
+  return { ok: !expired, expired, signedAt: m.release.signedAt.slice(0, 10), expiresOn };
+}
+
 /** Charges still missing what the minutes should tell us. */
 export function caseGaps(c: ExpCase): string[] {
   const out: string[] = [];
@@ -74,9 +84,11 @@ export function matterSteps(m: ExpMatter, all: ExpCase[], jur: (id: string) => J
   else if (m.intake.status === "submitted") left.intake.push("Review the intake (Mark intake reviewed)");
   if (m.intake.idDoc !== "received") left.intake.push("Photo ID not received");
   if (!m.engagement) left.intake.push("Engagement letter not accepted");
+  const rel = releaseStatus(m);
+  if (!rel.ok) left.intake.push(rel.expired ? `Records release expired (signed ${rel.signedAt}) — get a new one signed` : "Records release not signed — send it from the client's Signatures tab, or record a paper copy");
   if (m.intake.additional.pendingCharges === "yes") stop = "The client says a charge is pending. Louisiana won't expunge while anything is open — confirm before going further.";
   // Cases already entered by staff mean intake was handled outside the portal.
-  const intakeDone = (m.intake.status === "reviewed" || cases.length > 0) && left.intake.every((x) => !x.startsWith("Client") && !x.startsWith("Send") && !x.startsWith("Review"));
+  const intakeDone = (m.intake.status === "reviewed" || cases.length > 0) && rel.ok && left.intake.every((x) => !x.startsWith("Client") && !x.startsWith("Send") && !x.startsWith("Review"));
 
   // 2. Order the Right to Review
   if (!rtr.ordered && !rtr.received) left.order.push("Order the Right to Review from LSP BCII, then click Mark ordered");
@@ -96,6 +108,7 @@ export function matterSteps(m: ExpMatter, all: ExpCase[], jur: (id: string) => J
   }
   const unattached = rtr.received ? cases.filter((c) => !closed(c) && c.records.some((r) => r.kind === "criminal_history" && (r.status === "not_requested" || r.status === "requested"))).map((c) => c.number) : [];
   if (unattached.length) left.request.push(`Attach the Right to Review to ${unattached.join(", ")} (it's already on file)`);
+  if (offices.size && !rel.ok) left.request.push("Get the client's signed records release before sending requests");
   if (offices.size) {
     const named = [...offices].filter(Boolean);
     left.request.push(`${offices.size} request${offices.size > 1 ? "s" : ""} to send${named.length ? `: ${named.join(" · ")}` : ""}${offices.has("") ? `${named.length ? " · " : ": "}one office to pick` : ""} — click Request by office`);

@@ -48,15 +48,20 @@ export function MatterPage({ id }: { id: string }) {
   const c = clientStore.clients.find((x) => x.id === m?.clientId);
   const [tab, go] = useHashTab(TABS.map((t) => t.key), "cases" as Tab);
   // An engagement letter the client signed online (Signatures) counts as accepted on the matter.
-  const mid = m?.id, hasEng = !!m?.engagement, cid = m?.clientId;
+  // So does a records release the client signed online (the newest one).
+  const mid = m?.id, hasEng = !!m?.engagement, cid = m?.clientId, relAt = m?.release?.signedAt ?? "";
   useEffect(() => {
-    if (!BACKEND || !mid || hasEng || !cid || !exp.can.edit) return;
+    if (!BACKEND || !mid || !cid || !exp.can.edit) return;
     call<{ requests: SigItem[] }>("GET", `/api/clients/${encodeURIComponent(cid)}/signatures`).then((r) => {
-      const s = r.requests.find((x) => x.status === "signed" && x.kind === "engagement" && (x as SigItem & { letter?: string }).letter?.startsWith("exp:"));
-      const [, v, tv] = ((s as SigItem & { letter?: string } | undefined)?.letter ?? "").split(":");
-      if (s && v && tv) exp.acceptEngagement(mid, { name: s.signedName ?? "", version: Number(v), termsVersion: Number(tv), method: "online" });
+      if (!hasEng) {
+        const s = r.requests.find((x) => x.status === "signed" && x.kind === "engagement" && (x as SigItem & { letter?: string }).letter?.startsWith("exp:"));
+        const [, v, tv] = ((s as SigItem & { letter?: string } | undefined)?.letter ?? "").split(":");
+        if (s && v && tv) exp.acceptEngagement(mid, { name: s.signedName ?? "", version: Number(v), termsVersion: Number(tv), method: "online" });
+      }
+      const rel = r.requests.filter((x) => x.status === "signed" && x.kind === "records_release" && x.signedAt).sort((a, b) => b.signedAt!.localeCompare(a.signedAt!))[0];
+      if (rel && rel.signedAt! > relAt) exp.recordRelease(mid, { signedAt: rel.signedAt!, signedName: rel.signedName, method: "online", fileId: rel.pdfFileId });
     }).catch(() => {});
-  }, [mid, hasEng, cid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mid, hasEng, cid, relAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (m && exp.can.criminalHistory) exp.logAccess(m.id, "Opened client matter");
   }, [m?.id, exp.role]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -310,6 +310,14 @@ function makeActions(dispatch: React.Dispatch<Action>, get: () => State, clients
           upC(c.id, (x) => ({ ...x, records: x.records.map((r) => (r.kind === "criminal_history" && r.status !== "verified" ? (closeShared(r.followUpTaskId, [r.id]), { ...r, status: "received" as const, receivedAt: date, docId: docId ?? r.docId }) : r)) }));
       logClient(m.clientId, `${m.number}: Right to Review ${step}`);
     },
+    /** The client's signed records release (from Signatures, or a paper copy uploaded here). Keeps the newest. */
+    recordRelease(matterId: string, r: { signedAt: string; signedName?: string; method: "online" | "paper"; fileId?: string; file?: FileIn }) {
+      const m = M(matterId);
+      if (m.release && m.release.signedAt >= r.signedAt) return;
+      const fileId = r.file ? clients().uploadDocument(m.clientId, { name: `Records release authorization (signed ${r.signedAt.slice(0, 10)})`, service: "expunge", category: "Authorization", sensitive: true, sizeKb: r.file.sizeKb, file: (r.file as { file?: File }).file, expMatterId: matterId, by: "staff" }) : r.fileId;
+      upM(matterId, (x) => ({ ...x, release: { signedAt: r.signedAt, signedName: r.signedName, method: r.method, fileId, recordedBy: meId() } }));
+      if (r.method === "paper") logClient(m.clientId, `${m.number}: signed records release recorded (paper)`);
+    },
     /** A plain-language update to the client (portal message). */
     messageClient(matterId: string, body: string) {
       msg(M(matterId), body);

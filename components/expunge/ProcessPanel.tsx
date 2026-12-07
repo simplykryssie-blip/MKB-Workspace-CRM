@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, BookOpen, CheckCircle2, Circle, ClipboardCopy, Inbox, Mail, Route, Send, Truck } from "lucide-react";
+import { AlertTriangle, BookOpen, FileSignature, CheckCircle2, Circle, ClipboardCopy, Inbox, Mail, Route, Send, Truck } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -12,7 +12,7 @@ import { FilePicker } from "@/components/biz/BizDialogs";
 import { matterCases, useExp } from "@/lib/store/exp-store";
 import { RECORD_METHODS, type ExpCase, type ExpMatter, type RecordItem } from "@/lib/expunge/config";
 import { DOC, hasRecord, neededRecords, notNeeded, officeFor } from "@/lib/expunge/needed";
-import { matterSteps, rightToReview, type Step } from "@/lib/expunge/process";
+import { matterSteps, releaseStatus, rightToReview, type Step } from "@/lib/expunge/process";
 import { fmtDate } from "@/lib/format";
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -28,6 +28,7 @@ export function ProcessPanel({ m }: { m: ExpMatter }) {
   const [rtr, setRtr] = useState<null | "ordered" | "received">(null);
   const [byOffice, setByOffice] = useState(false);
   const [update, setUpdate] = useState<Step | null>(null);
+  const [paper, setPaper] = useState(false);
   const r = rightToReview(m, cs.filter((c) => !c.draft));
   const can = exp.can.edit && exp.can.criminalHistory;
   const toast = useToast();
@@ -47,20 +48,23 @@ export function ProcessPanel({ m }: { m: ExpMatter }) {
         <div className="border-t border-line px-5 py-4 sm:px-6">
           {cur.left.length > 0 && <ul className="mb-3 space-y-1 text-[13.5px] text-ink-2">{cur.left.map((x) => <li key={x} className="flex items-start gap-2"><Circle size={8} className="mt-1.5 shrink-0 fill-current text-warning" />{x}</li>)}</ul>}
           <div className="flex flex-wrap gap-2">
+            {!releaseStatus(m).ok && <><Button size="sm" variant={cur.key === "intake" ? "primary" : "secondary"} icon={FileSignature} href={`/clients/${m.clientId}#signatures`}>Send records release to sign</Button><Button size="sm" disabled={!can} onClick={() => setPaper(true)}>Signed on paper</Button></>}
             {cur.key === "order" && <Button size="sm" variant="primary" icon={Truck} disabled={!can} onClick={() => setRtr("ordered")}>Mark Right to Review ordered</Button>}
             {(cur.key === "enter" || cur.key === "order") && !r.received && <Button size="sm" variant={cur.key === "enter" ? "primary" : "secondary"} icon={Inbox} disabled={!can} onClick={() => setRtr("received")}>Mark Right to Review received</Button>}
             {r.received && cur.left.some((x) => x.startsWith("Attach the Right to Review")) && <Button size="sm" icon={Inbox} disabled={!can} onClick={() => { exp.markRtr(m.id, "received", r.received!.slice(0, 10)); toast("Right to Review attached to every case"); }}>Attach Right to Review to all cases</Button>}
-            {(cur.key === "request" || cur.key === "update" || cur.key === "prefile") && <Button size="sm" variant={cur.key === "request" ? "primary" : "secondary"} icon={Mail} disabled={!can} onClick={() => setByOffice(true)}>Request by office</Button>}
+            {(cur.key === "request" || cur.key === "update" || cur.key === "prefile" || (cur.key === "intake" && cs.some((c) => !c.draft))) && <Button size="sm" variant={cur.key === "request" ? "primary" : "secondary"} icon={Mail} disabled={!can} onClick={() => setByOffice(true)}>Request by office</Button>}
             {cur.key === "prefile" && r.age != null && r.age > 60 && <Button size="sm" icon={Truck} disabled={!can} onClick={() => setRtr("ordered")}>Mark new Right to Review ordered</Button>}
             {cur.key === "prefile" && r.ordered && r.received && r.ordered > r.received && <Button size="sm" icon={Inbox} disabled={!can} onClick={() => setRtr("received")}>Mark new Right to Review received</Button>}
             <Button size="sm" icon={Send} disabled={!exp.can.edit} onClick={() => setUpdate(cur)}>Send client update</Button>
           </div>
-          {(r.ordered || r.received) && <p className="mt-3 text-[12.5px] text-muted">Right to Review: {r.ordered ? `ordered ${fmtDate(`${r.ordered.slice(0, 10)}T12:00`)}` : "order date not recorded"}{r.received ? ` · received ${fmtDate(`${r.received.slice(0, 10)}T12:00`)}${r.age != null ? ` (${r.age} days ago)` : ""}` : ""}</p>}
+          <ReleaseLine m={m} />
+          {(r.ordered || r.received) && <p className="mt-1 text-[12.5px] text-muted">Right to Review: {r.ordered ? `ordered ${fmtDate(`${r.ordered.slice(0, 10)}T12:00`)}` : "order date not recorded"}{r.received ? ` · received ${fmtDate(`${r.received.slice(0, 10)}T12:00`)}${r.age != null ? ` (${r.age} days ago)` : ""}` : ""}</p>}
         </div>
       )}
       {rtr && <RtrModal m={m} step={rtr} onClose={() => setRtr(null)} />}
       {byOffice && <ByOfficeModal m={m} cases={cs.filter((c) => !c.draft)} prefile={cur?.key === "prefile"} onClose={() => setByOffice(false)} />}
       {update && <UpdateModal m={m} step={update} onClose={() => setUpdate(null)} />}
+      {paper && <PaperReleaseModal m={m} onClose={() => setPaper(false)} />}
     </Card>
   );
 }
@@ -114,6 +118,7 @@ function ByOfficeModal({ m, cases, prefile, onClose }: { m: ExpMatter; cases: Ex
   return (
     <Modal open onClose={onClose} size="lg" title={groups.length ? `${groups.length} request${groups.length > 1 ? "s" : ""} to send` : "Nothing left to request"} description="One request per office covers all of this client's cases. For each office: copy the letter, send it, then click Mark requested." footer={<Button onClick={onClose}>Done</Button>}>
       <div className="space-y-3">
+        {!releaseStatus(m).ok && groups.length > 0 && <div className="flex items-start gap-2 rounded-xl border border-warning/40 bg-warning-soft/60 px-4 py-3 text-[13px] text-warning-ink"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span>{releaseStatus(m).expired ? "The client's records release has expired." : "The client hasn't signed the records release yet."} Offices usually won&rsquo;t release records without it. Send it from the client&rsquo;s <a className="font-semibold underline" href={`/clients/${m.clientId}#signatures`}>Signatures tab</a> first — or, if you have the office&rsquo;s own signed form, tick the box on that office.</span></div>}
         {added > 0 && <p className="text-[12.5px] text-muted">Added {added} record{added > 1 ? "s" : ""} the cases need to their checklists.</p>}
         {groups.map(([office, list], i) => <OfficeGroup key={office || "none"} n={i + 1} m={m} office={office} rows={list} />)}
         {skipped.length > 0 && (
@@ -135,6 +140,9 @@ function OfficeGroup({ n, m, office, rows }: { n: number; m: ExpMatter; office: 
   const [method, setMethod] = useState<(typeof RECORD_METHODS)[number]>("Mail");
   const [date, setDate] = useState(today());
   const [fee, setFee] = useState("");
+  const [ownForm, setOwnForm] = useState(false);
+  const rel = releaseStatus(m);
+  const authorized = rel.ok || ownForm;
   const chosen = rows.filter((x) => pick.has(x.r.id));
   const byType = [...chosen.reduce((g, x) => g.set(x.r.docType, [...(g.get(x.r.docType) ?? []), x.c]), new Map<string, ExpCase[]>())];
   const custodians = [...new Map(rows.flatMap((x) => exp.jurisdictions.find((j) => j.id === x.c.jurisdictionId)?.custodians ?? []).map((cu) => [cu.id, cu])).values()];
@@ -148,7 +156,7 @@ function OfficeGroup({ n, m, office, rows }: { n: number; m: ExpMatter; office: 
     "Please provide certified copies of the following:",
     ...chosen.map((x) => `• ${x.r.docType} — ${dockets(x.c) ? `docket ${dockets(x.c)}` : "docket not known"}${x.c.arrestDate ? `, arrest ${fmtDate(`${x.c.arrestDate}T12:00`)}` : ""}${x.c.arrestNumber ? `, arrest no. ${x.c.arrestNumber}` : ""}${x.c.arrestingAgency ? ` (${x.c.arrestingAgency})` : ""}`),
     "",
-    "Requested by MKB Financial Group on behalf of the client (authorization attached).",
+    rel.ok ? `Requested by MKB Financial Group on behalf of the client. The client's signed authorization (dated ${fmtDate(`${rel.signedAt}T12:00`)}) is attached.` : "Requested by MKB Financial Group on behalf of the client. The client's signed authorization is attached.",
   ].join("\n");
   return (
     <div className="rounded-xl border border-line">
@@ -169,9 +177,11 @@ function OfficeGroup({ n, m, office, rows }: { n: number; m: ExpMatter; office: 
               <TextField id={`bo-d-${n}`} label="Sent on" type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
               <TextField id={`bo-f-${n}`} label="Fee paid (optional)" inputMode="decimal" value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d.]/g, ""))} />
             </div>
+            {!rel.ok && <Checkbox label="I have the client's signed authorization for this office" hint="For example, the office's own release form, signed by the client" checked={ownForm} onChange={(e) => setOwnForm(e.target.checked)} />}
+            {rel.ok && <p className="text-[12.5px] text-muted">Attach the signed records release (in the client&rsquo;s Documents) to this request.</p>}
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" icon={ClipboardCopy} disabled={!chosen.length} onClick={async () => { try { await navigator.clipboard.writeText(letter()); toast("Request letter copied"); } catch { toast("Couldn't copy — open Preview the letter and copy it"); } }}>Copy request letter</Button>
-              <Button size="sm" variant="primary" disabled={!chosen.length || !date} onClick={() => { exp.requestRecords(chosen.map((x) => ({ caseId: x.c.id, recId: x.r.id })), { custodianId: chosen.find((x) => x.officeId)?.officeId, custodianName: office, method, fee: fee ? Number(fee) : undefined, requestedAt: date }); toast(`Marked requested from ${office}`); }}>Mark requested</Button>
+              <Button size="sm" variant="primary" disabled={!chosen.length || !date || !authorized} title={authorized ? undefined : "Needs the client's signed authorization"} onClick={() => { exp.requestRecords(chosen.map((x) => ({ caseId: x.c.id, recId: x.r.id })), { custodianId: chosen.find((x) => x.officeId)?.officeId, custodianName: office, method, fee: fee ? Number(fee) : undefined, requestedAt: date }); toast(`Marked requested from ${office}`); }}>Mark requested</Button>
             </div>
             <details className="text-[12.5px] text-muted">
               <summary className="cursor-pointer">Preview the letter · change what&rsquo;s included</summary>
@@ -182,6 +192,28 @@ function OfficeGroup({ n, m, office, rows }: { n: number; m: ExpMatter; office: 
         )}
       </div>
     </div>
+  );
+}
+
+function ReleaseLine({ m }: { m: ExpMatter }) {
+  const r = releaseStatus(m);
+  if (!m.release) return <p className="mt-3 text-[12.5px] font-medium text-warning-ink">Records release: not signed</p>;
+  return <p className={`mt-3 text-[12.5px] ${r.ok ? "text-muted" : "font-medium text-warning-ink"}`}>Records release: signed {fmtDate(`${r.signedAt}T12:00`)}{m.release.method === "paper" ? " (paper)" : " (online)"} · {r.ok ? `valid until ${fmtDate(`${r.expiresOn}T12:00`)}` : "expired — get a new one signed"}</p>;
+}
+
+function PaperReleaseModal({ m, onClose }: { m: ExpMatter; onClose: () => void }) {
+  const exp = useExp();
+  const toast = useToast();
+  const [date, setDate] = useState(today());
+  const [files, setFiles] = useState<File[]>([]);
+  return (
+    <Modal open onClose={onClose} title="Records release signed on paper" description="Upload the signed Authorization to Request and Release Records. It's valid for one year from the date the client signed."
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" disabled={!date || !files.length} onClick={() => { const f = files[0]; exp.recordRelease(m.id, { signedAt: date, method: "paper", file: { name: f.name, sizeKb: Math.max(1, Math.round(f.size / 1024)), file: f } as { name: string; sizeKb: number } }); toast("Records release recorded"); onClose(); }}>Save</Button></>}>
+      <div className="space-y-4">
+        <TextField id="rel-date" label="Signed on" type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} />
+        <FilePicker files={files} setFiles={setFiles} label="Signed release (required)" multiple={false} required />
+      </div>
+    </Modal>
   );
 }
 
