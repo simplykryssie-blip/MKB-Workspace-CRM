@@ -17,7 +17,7 @@ import { fmtDateTime, relTime } from "@/lib/format";
 import { BRANDS, fmtPhone, smsSegments, type Brand } from "@/lib/campaigns/config";
 
 type Thread = { phone: string; name: string; contact: { type: string; id: string; href: string | null } | null; last: { body: string; direction: "in" | "out"; at: string; status: string }; unread: number };
-type Convo = { phone: string; name: string; contact: Thread["contact"]; optedOut: boolean; blocked?: boolean; consent: { status: string; source: string; at: string } | null; messages: { id: string; direction: "in" | "out"; body: string; status: string; error: string | null; at: string; by?: string }[] };
+type Convo = { phone: string; name: string; contact: Thread["contact"]; optedOut: boolean; blocked?: boolean; consent: { status: string; source: string; at: string } | null; messages: { id: string; direction: "in" | "out"; body: string; pictures?: number; status: string; error: string | null; at: string; by?: string }[] };
 const STATUS: Record<string, string> = { queued: "Sending", sending: "Sending", sent: "Sent", delivered: "Delivered", undelivered: "Not delivered", failed: "Failed", received: "" };
 
 /** Two-way texting for one brand's number. */
@@ -138,7 +138,8 @@ export function Conversation({ brand, phone, base, canSend, onChange }: { brand:
         {c.messages.map((m) => (
           <div key={m.id} className={`flex ${m.direction === "out" ? "justify-end" : "justify-start"}`}>
             <div className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-[14px] leading-snug ${m.direction === "out" ? "rounded-br-sm bg-accent text-white" : "rounded-bl-sm border border-line bg-surface text-ink"}`}>
-              <p className="whitespace-pre-wrap break-words">{m.body}</p>
+              {(m.pictures ?? 0) > 0 && <div className="mb-1 flex flex-wrap gap-1.5">{Array.from({ length: m.pictures! }, (_, i) => { const src = `/api/texts/picture?brand=${brand}&id=${encodeURIComponent(m.id)}&n=${i}`; return <a key={i} href={src} target="_blank" rel="noopener" aria-label="Open picture"><img src={src} alt="Picture sent by text" loading="lazy" className="max-h-56 max-w-full rounded-xl border border-line object-contain" /></a>; })}</div>}
+              {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
               <p className={`mt-1 text-[11px] ${m.direction === "out" ? "text-white/75" : "text-faint"}`} title={m.error ?? ""}>{fmtDateTime(m.at)}{m.by ? ` · ${m.by}` : ""}{m.direction === "out" && STATUS[m.status] ? ` · ${STATUS[m.status]}` : ""}</p>
             </div>
           </div>

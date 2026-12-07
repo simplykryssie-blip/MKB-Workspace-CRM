@@ -207,10 +207,13 @@ export async function inboundText(env: AppEnv, req: Request) {
   if (STOP.has(word)) await recordConsent(env, brand, "sms", from, "unsubscribed", `Replied ${word} by text`, null);
   // Blocked numbers: STOP is honored above, everything else is dropped (not stored, no alert).
   if (await one(env.DB, "SELECT 1 AS x FROM sms_blocks WHERE brand = ? AND phone = ?", brand, from)) return twiml();
-  // Blank texts with nothing attached are ignored. A picture or video with no words is kept as a note.
-  const media = Number(params.get("NumMedia") ?? "0") || 0;
+  // Blank texts with nothing attached are ignored. Pictures are saved; videos and other files leave a note.
+  const media = Math.min(10, Number(params.get("NumMedia") ?? "0") || 0);
   if (!body.trim() && !media) return twiml();
-  if (!body.trim()) body = `[${media > 1 ? `${media} pictures or videos` : "Picture or video"} — attachments aren't saved in the CRM yet]`;
+  const id = randomId("sms");
+  const pics = await savePictures(env, id, params, media);
+  const skipped = media - pics.length;
+  if (skipped) body = `${body.trim() ? `${body}\n` : ""}[${skipped > 1 ? `${skipped} videos or files` : "A video or file"} — not saved in the CRM]`;
   if (START.has(word)) await recordConsent(env, brand, "sms", from, "subscribed", `Replied ${word} by text`, null);
   else if (YES.has(word)) {
     // YES to our opt-in invitation (sent in the last 30 days) — and they haven't opted out since.
@@ -224,15 +227,48 @@ export async function inboundText(env: AppEnv, req: Request) {
   // Unknown numbers stay in the Text inbox only; staff can save them as a lead/firm from the conversation.
   const c = await findContact(env, brand, from);
   const t = now();
-  await run(env.DB, "INSERT INTO sms_messages (id, brand, direction, phone, body, status, provider_sid, contact_type, contact_id, created_at, updated_at) VALUES (?, ?, 'in', ?, ?, 'received', ?, ?, ?, ?, ?)", randomId("sms"), brand, from, body, params.get("MessageSid"), c?.type ?? null, c?.id ?? null, t, t);
-  await timeline(env, c, STOP.has(word) ? "Replied STOP — opted out of texts" : joined ? "Replied YES — opted in to marketing texts" : `Text received: “${body.slice(0, 120)}”`);
+  await run(env.DB, "INSERT INTO sms_messages (id, brand, direction, phone, body, status, provider_sid, contact_type, contact_id, media, created_at, updated_at) VALUES (?, ?, 'in', ?, ?, 'received', ?, ?, ?, ?, ?, ?)", id, brand, from, body, params.get("MessageSid"), c?.type ?? null, c?.id ?? null, JSON.stringify(pics), t, t);
+  const said = body.trim() || (pics.length > 1 ? `${pics.length} pictures` : "a picture");
+  await timeline(env, c, STOP.has(word) ? "Replied STOP — opted out of texts" : joined ? "Replied YES — opted in to marketing texts" : `Text received: “${said.slice(0, 120)}”`);
   if (joined) {
     const name = brand === "monarch" ? "Monarch Tax Suite" : "MKB Financial Group";
     await sendText(env, { brand, to: from, contact: c ? { type: c.type, id: c.id } : null, body: `${name}: You're signed up for tax reminders, tips and offers. Msg frequency varies. Msg & data rates may apply. Reply STOP to opt out, HELP for help.` }).catch(() => null);
   }
   const base = brand === "monarch" ? "/monarch/texts" : "/texts";
-  await notify(env, { module: brand === "monarch" ? "monarch" : "communication" }, { kind: "text", title: STOP.has(word) ? `${c?.name ?? fmtPhone(from)} opted out of texts` : `New text from ${c?.name ?? fmtPhone(from)}`, body: body.slice(0, 140), href: `${base}?phone=${from}` });
+  await notify(env, { module: brand === "monarch" ? "monarch" : "communication" }, { kind: "text", title: STOP.has(word) ? `${c?.name ?? fmtPhone(from)} opted out of texts` : `New text from ${c?.name ?? fmtPhone(from)}`, body: said.slice(0, 140), href: `${base}?phone=${from}` });
   return twiml();
+}
+/** Pictures attached to an incoming text: downloaded from Twilio (with the account's credentials) into private storage. */
+const PIC = /^image\/(jpeg|jpg|png|gif|webp|heic|heif)$/i;
+type Pic = { key: string; type: string; size: number };
+async function savePictures(env: AppEnv, id: string, params: URLSearchParams, n: number): Promise<Pic[]> {
+  const out: Pic[] = [];
+  const tw = await twilio(env);
+  for (let i = 0; i < n; i++) {
+    const type = (params.get(`MediaContentType${i}`) ?? "").toLowerCase();
+    const url = params.get(`MediaUrl${i}`) ?? "";
+    if (!PIC.test(type) || !/^https:\/\/api\.twilio\.com\//.test(url)) continue;
+    try {
+      const res = await fetch(url, { headers: tw ? { authorization: `Basic ${btoa(`${tw.sid}:${tw.token}`)}` } : {} });
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      if (!buf.byteLength || buf.byteLength > 5 * 1024 * 1024) continue;
+      const key = `sms/${id}/${i}`;
+      await env.FILES.put(key, buf, { httpMetadata: { contentType: type } });
+      out.push({ key, type, size: buf.byteLength });
+    } catch { /* leave it out — the note below says it wasn't saved */ }
+  }
+  return out;
+}
+/** ?brand&id&n — one picture from a text, for staff who can open that inbox. */
+export async function textPicture(env: AppEnv, a: Actor, brand: string, id: string, n: number) {
+  if (!isBrand(brand)) throw badRequest("Unknown brand.");
+  requirePermission(a, inboxModule(brand), "view");
+  const m = await one<{ media: string }>(env.DB, "SELECT media FROM sms_messages WHERE id = ? AND brand = ?", id, brand);
+  const pic = (json<Pic[]>(m?.media ?? "[]", []) ?? [])[n];
+  const obj = pic ? await env.FILES.get(pic.key) : null;
+  if (!pic || !obj) throw notFound("Picture not found.");
+  return new Response(obj.body, { headers: { "content-type": pic.type, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-disposition": "inline" } });
 }
 export async function textStatus(env: AppEnv, req: Request) {
   const params = new URLSearchParams(await req.text());
@@ -261,7 +297,7 @@ export async function saveTexter(env: AppEnv, a: Actor, b: { brand?: unknown; ph
 
 /* ================================================================ Text inbox */
 const inboxModule = (brand: Brand) => (brand === "monarch" ? "monarch" : "communication");
-type Msg = { id: string; direction: "in" | "out"; phone: string; body: string; status: string; error: string | null; contact_type: string | null; contact_id: string | null; campaign_id: string | null; member_id: string | null; read_at: string | null; created_at: string };
+type Msg = { id: string; direction: "in" | "out"; phone: string; body: string; media?: string; status: string; error: string | null; contact_type: string | null; contact_id: string | null; campaign_id: string | null; member_id: string | null; read_at: string | null; created_at: string };
 export async function listThreads(env: AppEnv, a: Actor, brand: string) {
   if (!isBrand(brand)) throw badRequest("Unknown brand.");
   requirePermission(a, inboxModule(brand), "view");
@@ -270,7 +306,7 @@ export async function listThreads(env: AppEnv, a: Actor, brand: string) {
   const threads = [];
   for (const m of last) {
     const c = await findContact(env, brand, m.phone);
-    threads.push({ phone: m.phone, name: c?.name ?? fmtPhone(m.phone), contact: c ? { type: c.type, id: c.id, href: contactHref(c) } : null, last: { body: m.body, direction: m.direction, at: m.created_at, status: m.status }, unread: unread.get(m.phone) ?? 0 });
+    threads.push({ phone: m.phone, name: c?.name ?? fmtPhone(m.phone), contact: c ? { type: c.type, id: c.id, href: contactHref(c) } : null, last: { body: m.body || ((json<Pic[]>(m.media ?? "[]", []) ?? []).length ? "Picture" : ""), direction: m.direction, at: m.created_at, status: m.status }, unread: unread.get(m.phone) ?? 0 });
   }
   return { threads, unread: [...unread.values()].reduce((n, x) => n + x, 0), configured: !!(await twilio(env)) && !!(await smsNumber(env, brand)), simulated: isDev(env) };
 }
@@ -288,7 +324,7 @@ export async function getThread(env: AppEnv, a: Actor, brand: string, phone: str
     phone: p, name: c?.name ?? fmtPhone(p), contact: c ? { type: c.type, id: c.id, href: contactHref(c) } : null,
     optedOut: consent?.status === "unsubscribed", consent: consent ?? null,
     blocked: !!(await one(env.DB, "SELECT 1 AS x FROM sms_blocks WHERE brand = ? AND phone = ?", brand, p)),
-    messages: msgs.map((m) => ({ id: m.id, direction: m.direction, body: m.body, status: m.status, error: m.error, at: m.created_at, by: m.member_id ? staff.get(m.member_id) ?? "Staff" : m.campaign_id ? "Campaign" : undefined })),
+    messages: msgs.map((m) => ({ id: m.id, direction: m.direction, body: m.body, pictures: (json<Pic[]>(m.media ?? "[]", []) ?? []).length, status: m.status, error: m.error, at: m.created_at, by: m.member_id ? staff.get(m.member_id) ?? "Staff" : m.campaign_id ? "Campaign" : undefined })),
   };
 }
 /** A staff reply (or a new conversation started from a lead/client). Never to someone who replied STOP. */
