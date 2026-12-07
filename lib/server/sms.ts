@@ -199,13 +199,19 @@ export async function inboundText(env: AppEnv, req: Request) {
   if (!(await verified(env, req, webhookUrls(env).inbound, params))) return new Response("Forbidden", { status: 403 });
   const from = phone10(params.get("From") ?? "");
   const to = params.get("To") ?? "";
-  const body = (params.get("Body") ?? "").slice(0, 1600);
+  let body = (params.get("Body") ?? "").slice(0, 1600);
   if (from.length !== 10) return twiml();
   const brand: Brand = (await one<{ brand: Brand }>(env.DB, "SELECT brand FROM campaign_settings WHERE sms_number = ? AND sms_number != ''", e164(to)))?.brand ?? "mkb";
   const word = body.trim().toUpperCase().replace(/[^A-Z]/g, "");
   let joined = false;
   if (STOP.has(word)) await recordConsent(env, brand, "sms", from, "unsubscribed", `Replied ${word} by text`, null);
-  else if (START.has(word)) await recordConsent(env, brand, "sms", from, "subscribed", `Replied ${word} by text`, null);
+  // Blocked numbers: STOP is honored above, everything else is dropped (not stored, no alert).
+  if (await one(env.DB, "SELECT 1 AS x FROM sms_blocks WHERE brand = ? AND phone = ?", brand, from)) return twiml();
+  // Blank texts with nothing attached are ignored. A picture or video with no words is kept as a note.
+  const media = Number(params.get("NumMedia") ?? "0") || 0;
+  if (!body.trim() && !media) return twiml();
+  if (!body.trim()) body = `[${media > 1 ? `${media} pictures or videos` : "Picture or video"} — attachments aren't saved in the CRM yet]`;
+  if (START.has(word)) await recordConsent(env, brand, "sms", from, "subscribed", `Replied ${word} by text`, null);
   else if (YES.has(word)) {
     // YES to our opt-in invitation (sent in the last 30 days) — and they haven't opted out since.
     const invited = await one<{ created_at: string }>(env.DB, "SELECT created_at FROM sms_messages WHERE brand = ? AND phone = ? AND direction = 'out' AND body LIKE ? AND created_at > ? ORDER BY created_at DESC LIMIT 1", brand, from, `%${OPTIN_MARK}%`, daysAgo(30));
@@ -259,8 +265,8 @@ type Msg = { id: string; direction: "in" | "out"; phone: string; body: string; s
 export async function listThreads(env: AppEnv, a: Actor, brand: string) {
   if (!isBrand(brand)) throw badRequest("Unknown brand.");
   requirePermission(a, inboxModule(brand), "view");
-  const last = await all<Msg>(env.DB, "SELECT m.* FROM sms_messages m JOIN (SELECT phone, max(created_at) AS mx FROM sms_messages WHERE brand = ? GROUP BY phone) t ON t.phone = m.phone AND t.mx = m.created_at WHERE m.brand = ? ORDER BY m.created_at DESC LIMIT 300", brand, brand);
-  const unread = new Map((await all<{ phone: string; n: number }>(env.DB, "SELECT phone, count(*) AS n FROM sms_messages WHERE brand = ? AND direction = 'in' AND read_at IS NULL GROUP BY phone", brand)).map((r) => [r.phone, r.n]));
+  const last = await all<Msg>(env.DB, "SELECT m.* FROM sms_messages m JOIN (SELECT phone, max(created_at) AS mx FROM sms_messages WHERE brand = ? GROUP BY phone) t ON t.phone = m.phone AND t.mx = m.created_at WHERE m.brand = ? AND m.phone NOT IN (SELECT phone FROM sms_blocks WHERE brand = m.brand) ORDER BY m.created_at DESC LIMIT 300", brand, brand);
+  const unread = new Map((await all<{ phone: string; n: number }>(env.DB, "SELECT phone, count(*) AS n FROM sms_messages WHERE brand = ? AND direction = 'in' AND read_at IS NULL AND phone NOT IN (SELECT phone FROM sms_blocks WHERE brand = sms_messages.brand) GROUP BY phone", brand)).map((r) => [r.phone, r.n]));
   const threads = [];
   for (const m of last) {
     const c = await findContact(env, brand, m.phone);
@@ -281,6 +287,7 @@ export async function getThread(env: AppEnv, a: Actor, brand: string, phone: str
   return {
     phone: p, name: c?.name ?? fmtPhone(p), contact: c ? { type: c.type, id: c.id, href: contactHref(c) } : null,
     optedOut: consent?.status === "unsubscribed", consent: consent ?? null,
+    blocked: !!(await one(env.DB, "SELECT 1 AS x FROM sms_blocks WHERE brand = ? AND phone = ?", brand, p)),
     messages: msgs.map((m) => ({ id: m.id, direction: m.direction, body: m.body, status: m.status, error: m.error, at: m.created_at, by: m.member_id ? staff.get(m.member_id) ?? "Staff" : m.campaign_id ? "Campaign" : undefined })),
   };
 }
@@ -303,6 +310,30 @@ export async function replyText(env: AppEnv, a: Actor, b: { brand?: unknown; pho
 }
 export async function unreadTexts(env: AppEnv, a: Actor) {
   requireStaff(a);
-  const rows = await all<{ brand: Brand; n: number }>(env.DB, "SELECT brand, count(*) AS n FROM sms_messages WHERE direction = 'in' AND read_at IS NULL GROUP BY brand");
+  const rows = await all<{ brand: Brand; n: number }>(env.DB, "SELECT brand, count(*) AS n FROM sms_messages WHERE direction = 'in' AND read_at IS NULL AND phone NOT IN (SELECT phone FROM sms_blocks b WHERE b.brand = sms_messages.brand) GROUP BY brand");
   return { mkb: rows.find((r) => r.brand === "mkb")?.n ?? 0, monarch: rows.find((r) => r.brand === "monarch")?.n ?? 0 };
+}
+
+/* ================================================================ Block list */
+/** ?brand — numbers blocked in the Text inbox. */
+export async function listBlocks(env: AppEnv, a: Actor, brand: string) {
+  if (!isBrand(brand)) throw badRequest("Unknown brand.");
+  requirePermission(a, inboxModule(brand), "view");
+  const rows = await all<{ phone: string; created_at: string; by: string | null }>(env.DB, "SELECT b.phone, b.created_at, m.name AS by FROM sms_blocks b LEFT JOIN members m ON m.id = b.created_by WHERE b.brand = ? ORDER BY b.created_at DESC", brand);
+  return { blocks: rows.map((r) => ({ phone: r.phone, label: fmtPhone(r.phone), at: r.created_at, by: r.by })) };
+}
+/** { brand, phone, blocked } — block (texts dropped, conversation hidden) or unblock a number. */
+export async function setBlock(env: AppEnv, a: Actor, b: { brand?: unknown; phone?: unknown; blocked?: unknown }) {
+  requireStaff(a);
+  if (!isBrand(b.brand)) throw badRequest("Unknown brand.");
+  requirePermission(a, inboxModule(b.brand), "edit");
+  const p = phone10(String(b.phone ?? ""));
+  if (p.length !== 10) throw badRequest("Not a valid phone number.");
+  const t = now();
+  if (b.blocked) {
+    await run(env.DB, "INSERT OR IGNORE INTO sms_blocks (brand, phone, created_at, created_by) VALUES (?, ?, ?, ?)", b.brand, p, t, a.member.id);
+    await run(env.DB, "UPDATE sms_messages SET read_at = ? WHERE brand = ? AND phone = ? AND direction = 'in' AND read_at IS NULL", t, b.brand, p);
+  } else await run(env.DB, "DELETE FROM sms_blocks WHERE brand = ? AND phone = ?", b.brand, p);
+  await audit(env.DB, a, { action: "Record update", resource: `${b.blocked ? "Blocked" : "Unblocked"} texts from ${fmtPhone(p)}` });
+  return listBlocks(env, a, b.brand);
 }

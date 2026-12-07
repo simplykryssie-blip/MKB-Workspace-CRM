@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, MessageSquareText, Plus, Send } from "lucide-react";
+import { ArrowLeft, Ban, MessageSquareText, Plus, Send } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -17,7 +17,7 @@ import { fmtDateTime, relTime } from "@/lib/format";
 import { BRANDS, fmtPhone, smsSegments, type Brand } from "@/lib/campaigns/config";
 
 type Thread = { phone: string; name: string; contact: { type: string; id: string; href: string | null } | null; last: { body: string; direction: "in" | "out"; at: string; status: string }; unread: number };
-type Convo = { phone: string; name: string; contact: Thread["contact"]; optedOut: boolean; consent: { status: string; source: string; at: string } | null; messages: { id: string; direction: "in" | "out"; body: string; status: string; error: string | null; at: string; by?: string }[] };
+type Convo = { phone: string; name: string; contact: Thread["contact"]; optedOut: boolean; blocked?: boolean; consent: { status: string; source: string; at: string } | null; messages: { id: string; direction: "in" | "out"; body: string; status: string; error: string | null; at: string; by?: string }[] };
 const STATUS: Record<string, string> = { queued: "Sending", sending: "Sending", sent: "Sent", delivered: "Delivered", undelivered: "Not delivered", failed: "Failed", received: "" };
 
 /** Two-way texting for one brand's number. */
@@ -30,6 +30,10 @@ export function TextInbox({ brand }: { brand: Brand }) {
   const [list, setList] = useState<{ threads: Thread[]; unread: number; configured: boolean; simulated: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
   const [newPhone, setNewPhone] = useState("");
+  const [blocks, setBlocks] = useState<{ phone: string; label: string; at: string; by: string | null }[] | null>(null);
+  const [showBlocks, setShowBlocks] = useState(false);
+  const loadBlocks = useCallback(() => { if (BACKEND) call<{ blocks: NonNullable<typeof blocks> }>("GET", `/api/texts/blocks?brand=${brand}`).then((r) => setBlocks(r.blocks)).catch(() => {}); }, [brand]);
+  useEffect(() => { loadBlocks(); }, [loadBlocks]);
   const load = useCallback(() => { if (BACKEND) call<NonNullable<typeof list>>("GET", `/api/texts?brand=${brand}`).then(setList).catch(() => {}); }, [brand]);
   useEffect(() => { load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, [load]);
   if (!BACKEND) return <PageHeader title="Text inbox" subtitle="Texting works with the live backend only." />;
@@ -60,9 +64,13 @@ export function TextInbox({ brand }: { brand: Brand }) {
               ))}
             </ul>
           )}
+          {blocks && blocks.length > 0 && <button onClick={() => setShowBlocks(true)} className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-left text-[12.5px] text-muted hover:bg-surface-hover"><Ban size={14} /> Blocked numbers ({blocks.length})</button>}
         </Card>
-        {phone ? <Conversation key={phone} brand={brand} phone={phone} base={base} canSend={canSend} onChange={load} /> : <Card className="hidden place-items-center p-10 text-center text-[13.5px] text-muted lg:grid">Choose a conversation.</Card>}
+        {phone ? <Conversation key={phone} brand={brand} phone={phone} base={base} canSend={canSend} onChange={() => { load(); loadBlocks(); }} /> : <Card className="hidden place-items-center p-10 text-center text-[13.5px] text-muted lg:grid">Choose a conversation.</Card>}
       </div>
+      <Modal open={showBlocks} onClose={() => setShowBlocks(false)} title="Blocked numbers" description="Texts from these numbers are dropped: not saved, no alert. A STOP reply is still honored. Twilio still bills each incoming text." footer={<Button onClick={() => setShowBlocks(false)}>Done</Button>}>
+        <ul className="divide-y divide-line">{(blocks ?? []).map((b) => <li key={b.phone} className="flex items-center gap-3 py-2.5"><span className="flex-1"><span className="block text-[14px] font-medium text-ink">{b.label}</span><span className="block text-[12px] text-muted">Blocked {relTime(b.at)}{b.by ? ` by ${b.by}` : ""}</span></span>{canSend && <Button size="sm" onClick={async () => { const r = await call<{ blocks: NonNullable<typeof blocks> }>("POST", "/api/texts/blocks", { brand, phone: b.phone, blocked: false }); setBlocks(r.blocks); load(); }}>Unblock</Button>}</li>)}</ul>
+      </Modal>
       <Modal open={starting} onClose={() => setStarting(false)} title="New text" description="Start a conversation with someone you already work with. For marketing to many people at once, use a text campaign instead."
         footer={<><Button onClick={() => setStarting(false)}>Cancel</Button><Button variant="primary" disabled={newPhone.replace(/\D/g, "").length < 10} onClick={() => { setStarting(false); open(newPhone.replace(/\D/g, "").slice(-10)); }}>Continue</Button></>}>
         <TextField label="Mobile number" type="tel" value={newPhone} onChange={(e) => setNewPhone(e.target.value)} placeholder="(318) 555-0123" />
@@ -96,6 +104,15 @@ export function Conversation({ brand, phone, base, canSend, onChange }: { brand:
     catch (e) { toast(e instanceof Error ? e.message : "Couldn't save", "info"); }
     setBusy(false);
   };
+  const router = useRouter();
+  const toggleBlock = async () => {
+    if (!c) return;
+    if (!c.blocked && !confirm(`Block ${fmtPhone(c.phone)}? Their texts will be dropped and this conversation hidden. You can unblock it from Blocked numbers.`)) return;
+    setBusy(true);
+    try { await call("POST", "/api/texts/blocks", { brand, phone, blocked: !c.blocked }); onChange(); toast(c.blocked ? "Unblocked" : "Blocked"); if (!c.blocked) router.push(base); else void load(); }
+    catch (e) { toast(e instanceof Error ? e.message : "Couldn't update", "info"); }
+    setBusy(false);
+  };
   const seg = smsSegments(body);
   if (!c) return <Card className="p-8 text-center text-[13px] text-muted">Loading…</Card>;
   return (
@@ -105,6 +122,8 @@ export function Conversation({ brand, phone, base, canSend, onChange }: { brand:
         <span className="min-w-0 flex-1"><span className="block truncate text-[15px] font-semibold text-ink">{c.name}</span><span className="block text-[12.5px] text-muted">{fmtPhone(c.phone)}{c.contact ? ` · ${c.contact.type === "office" ? "Firm" : c.contact.type[0].toUpperCase() + c.contact.type.slice(1)}` : ""}</span></span>
         {c.optedOut ? <Badge tone="warning">Opted out (STOP)</Badge> : c.consent?.status === "subscribed" ? <Badge tone="success">Opted in to marketing texts</Badge> : null}
         {c.contact?.href && <Button size="sm" href={c.contact.href}>Open record</Button>}
+        {c.blocked && <Badge tone="danger">Blocked</Badge>}
+        {canSend && <Button size="sm" variant="ghost" icon={Ban} disabled={busy} onClick={() => void toggleBlock()}>{c.blocked ? "Unblock" : "Block"}</Button>}
         {!c.contact && canSave && <Button size="sm" icon={Plus} onClick={() => setSaving(true)}>{brand === "monarch" ? "Save as firm" : "Save as lead"}</Button>}
       </div>
       {!c.contact && saving && (
