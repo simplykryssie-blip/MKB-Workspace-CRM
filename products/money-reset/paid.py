@@ -72,11 +72,13 @@ def datej(j):
 
 def paycheck_sheet(wb, rows, sample):
     ws = wb.create_sheet("Paycheck Plan")
-    NC = 26
+    NC = 53  # a full year of weekly checks, plus one spare column for own dates
+    CPY = f"${L(5 + NC + 3)}$9"
+    OWN = "My own dates"
     setup(ws, [9, 28, 13, 9] + [12] * NC + [14])
     banner(ws, "MKB FINANCIAL GROUP · MONEY RESET PLANNER", "Paycheck Plan · every check, all year", "Each column is one paycheck. Bills are paid in priority order, big bills marked Split are shared by two checks, $25+ goes to savings first, and the rest gets a job.", 12)
     items = [
-        (5, "Take-home per paycheck", sample.get("_pay") if sample else f"=ROUND(Income!D14*12/{checks_per_year('C7')},2)", MONEY),
+        (5, "Take-home per paycheck", sample.get("_pay") if sample else f"=ROUND(Income!D14*12/{CPY},2)", MONEY),
         (6, "First payday to plan", sample.get("_payday") if sample else "=TODAY()", DATE),
         (7, "How often you're paid", "Every 2 weeks", None),
         (8, "Share of leftover to extra debt", 0.5, PCT),
@@ -85,14 +87,17 @@ def paycheck_sheet(wb, rows, sample):
         label(ws.cell(r, 1), t, True)
         ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
         inp(ws.cell(r, 3), v, fm, "center" if r == 7 else "right")
-    dropdown(ws, "C7", FREQS)
-    note = ws.cell(6, 5, "Weekly pay: the first 26 weeks are shown. Twice a month: the 2nd check is 15 days after the 1st.")
+    dropdown(ws, "C7", FREQS + [OWN], "Pick how often you're paid. Odd schedule? Pick My own dates and type each payday in the gold row above the checks.")
+    note = ws.cell(6, 5, "Twice a month: the 2nd check is 15 days after the 1st. Odd pay schedule? Pick \"My own dates\" and type each payday in the gold row below (in order). A date typed there also replaces that check's date on any schedule.")
     note.font = font(9, False, GRAY, True)
-    ws.cell(9, 50, "=" + checks_per_year("C7"))
-    CPY = "$AX$9"
 
     first_col = 5
     cols = [L(first_col + i) for i in range(NC)]
+    own_rng = f"${cols[0]}$9:${cols[-1]}$9"
+    ws[CPY.replace("$", "")] = f'=IF($C$7="{OWN}",IF(COUNT({own_rng})<2,26,ROUND((COUNT({own_rng})-1)*365/MAX(1,MAX({own_rng})-MIN({own_rng})),1)),{checks_per_year("$C$7")})'
+    label(ws.cell(9, 2), "Your own paydays (optional)", True, GOLD_DK, 9)
+    for c in cols:
+        inp(ws[f"{c}9"], None, SHORT, "center")
     label(ws.cell(10, 2), "Paycheck #", True, GRAY, 9)
     label(ws.cell(11, 2), "Payday", True)
     for i, c in enumerate(cols):
@@ -100,13 +105,18 @@ def paycheck_sheet(wb, rows, sample):
         ws[f"{c}10"].font = font(9, True, GRAY)
         ws[f"{c}10"].alignment = Alignment(horizontal="center")
         d = ws[f"{c}11"]
-        d.value = f'=IF(AND($C$7="Monthly",{c}$10>12),"",{datej(f"{c}$10")})'
+        d.value = f'=IF(ISNUMBER({c}$9),{c}$9,IF(OR($C$7="{OWN}",{c}$10>{CPY}),"",{datej(f"{c}$10")}))'
         d.number_format = SHORT
         d.font = font(10, True, "FFFFFF")
         d.fill = fill(BLACK)
         d.alignment = Alignment(horizontal="center")
-        ws[f"{c}12"] = f"={datej(f'({c}$10+1)')}"
-        ws[f"{c}13"] = f"={datej(f'({c}$10+2)')}"
+    # rows 12-13 (hidden): the next two paydays after each check, so each bill lands on the check before it's due
+    for i, c in enumerate(cols):
+        n1 = cols[i + 1] if i + 1 < NC else None
+        gap = f'IF($C$7="{OWN}",IF({c}$10=1,14,MAX(1,{c}$11-{cols[i - 1] if i else c}$11)),0)'
+        fb1 = f'IF($C$7="{OWN}",{c}$11+{gap},{datej(f"({c}$10+1)")})'
+        ws[f"{c}12"] = f'=IF({c}$11="","",' + (f'IF(ISNUMBER({n1}$11),{n1}$11,{fb1}))' if n1 else f'{fb1})')
+        ws[f"{c}13"] = f'=IF({c}$11="","",' + (f'IF(ISNUMBER({n1}$12),{n1}$12,{c}$12+({c}$12-{c}$11)))' if n1 else f'{c}$12+({c}$12-{c}$11))')
         ws[f"{c}12"].number_format = ws[f"{c}13"].number_format = DATE
     ws.row_dimensions[12].hidden = True
     ws.row_dimensions[13].hidden = True
@@ -473,7 +483,7 @@ def start_sheet(wb):
     steps = [
         "Income: enter each source of take-home pay and how often it comes.",
         "Monthly Budget: enter each bill's planned amount and due day. Track actual spending as the month goes. Mark big bills Split to share them across two checks.",
-        "Paycheck Plan: enter your take-home per check, your first payday and how often you're paid. Every check for the year is planned for you, in priority order.",
+        "Paycheck Plan: enter your take-home per check, your first payday and how often you're paid (weekly, every 2 weeks, twice a month or monthly). Odd schedule? Pick My own dates and type each payday. Every check for the year is planned for you, in priority order.",
         "Debt Payoff: enter your debts. Choose Snowball or Avalanche and see your debt-free date and the interest you'll save.",
         "Savings Goals: give each goal a target and a date. The planner tells you what to save each month.",
         "Subscriptions: mark each one Keep, Cancel or Review. What you keep flows into your budget.",
