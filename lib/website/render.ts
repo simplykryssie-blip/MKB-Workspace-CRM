@@ -40,7 +40,7 @@ export function renderSectionsBody(x: { settings: SiteSettings; page: Pick<SiteP
       case "cta":
         return `<section class="cta"><div class="wrap inner"><div>${s.title ? `<h2>${e(s.title)}</h2>` : ""}${s.body ? `<p>${e(s.body)}</p>` : ""}</div>${buttons(s)}</div></section>`;
       case "form":
-        return `<section class="sec ${tone}"><div class="wrap">${head(s)}${lead(s)}<div class="formbox">${site === "monarch" ? frame("/w/monarch-contact", s.title || "Contact form") : frame(`/w/form/${encodeURIComponent(s.formSlug ?? "")}${s.afterHref ? `?after=${encodeURIComponent(L(s.afterHref))}` : ""}`, s.title || "Contact form")}</div></div></section>`;
+        return `<section${s.id ? ` id="${e(s.id)}"` : ""} class="sec ${tone}"><div class="wrap">${head(s)}${lead(s)}<div class="formbox">${site === "monarch" ? frame("/w/monarch-contact", s.title || "Contact form") : frame(`/w/form/${encodeURIComponent(s.formSlug ?? "")}${s.afterHref ? `?after=${encodeURIComponent(L(s.afterHref))}` : ""}`, s.title || "Contact form")}</div></div></section>`;
       case "wisp":
         return `<section class="sec ${tone}"><div class="wrap">${head(s)}${lead(s)}<div class="formbox">${frame(`/w/wisp?next=${encodeURIComponent(L("/wisp-next-steps"))}`, "WISP Generator")}</div></div></section>`;
       case "embed": {

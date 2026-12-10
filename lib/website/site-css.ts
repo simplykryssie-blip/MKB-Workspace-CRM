@@ -18,6 +18,7 @@ export const SITE_CSS = String.raw`/* MKB public website — black, white and go
 /* top bar + header */
 .mkbsite .topbar { background: var(--b); color: #fff; text-align: center; padding: 9px 12px; font-size: 10px; font-weight: 800; letter-spacing: .2em; white-space: pre-wrap; }
 .mkbsite .header { position: sticky; top: 0; z-index: 30; background: #fff; border-bottom: 1px solid #eee; }
+.mkbsite section[id] { scroll-margin-top: 96px; }
 .mkbsite .header .bar { height: 78px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .mkbsite .logo img { height: 52px; width: auto; }
 .mkbsite .logo .name { font: 600 20px Georgia, serif; }
